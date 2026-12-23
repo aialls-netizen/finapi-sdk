@@ -15,19 +15,22 @@ class FinAPIError(Exception):
         self.code = code
 
 
+DEFAULT_BASE_URL = "https://finapi-edge-gateway.ltgjjt.workers.dev"
+
+
 class FinAPIClient:
     """Synchronous client for FinAPI with automatic retries on 429/5xx.
 
     Example:
         from finapi_sdk import FinAPIClient
-        with FinAPIClient("https://api.example.com", api_key="fin_...") as api:
+        with FinAPIClient(api_key="fin_...") as api:
             print(api.quote("EURUSD"))
             print(api.redeem("FIN-XXXX-XXXX-XXXX"))
     """
 
     def __init__(
         self,
-        base_url: str,
+        base_url: str = DEFAULT_BASE_URL,
         api_key: Optional[str] = None,
         timeout: float = 15.0,
         max_retries: int = 3,
@@ -86,3 +89,11 @@ class FinAPIClient:
 
     def usage(self) -> dict[str, Any]:
         return self._request("GET", "/v1/billing/me")
+
+    @staticmethod
+    def issue_free_key(base_url: str = DEFAULT_BASE_URL) -> dict[str, Any]:
+        """Request a self-serve free API key (500 requests/day) without auth."""
+        with httpx.Client(base_url=base_url.rstrip("/"), timeout=15.0) as c:
+            r = c.post("/v1/keys/free")
+            r.raise_for_status()
+            return r.json()

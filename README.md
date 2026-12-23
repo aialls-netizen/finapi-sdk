@@ -2,6 +2,35 @@
 
 Official Python client for **FinAPI** — unified foreign exchange, cryptocurrency, and China A-share market data behind one clean REST API.
 
+## Quickstart (live production — real data now)
+
+Get a free API key instantly (no signup, 500 requests/day):
+
+```bash
+curl -X POST https://finapi-edge-gateway.ltgjjt.workers.dev/v1/keys/free
+```
+
+Or with the Python SDK:
+
+```python
+from finapi_sdk import FinAPIClient
+
+# Issue a free key (or paste an existing fin_... key directly into FinAPIClient(api_key=...))
+info = FinAPIClient.issue_free_key()
+key = info["api_key"]
+
+with FinAPIClient(api_key=key) as api:  # default base URL points to live global edge
+    print(api.quote("EURUSD"))      # ECB reference FX rate
+    print(api.quote("BTCUSDT"))     # live BTC spot price
+    print(api.quote("600519.SH"))   # China A-share quote
+    print(api.history("BTCUSDT", interval="1d", limit=30))
+
+# Bought a credits pack? Redeem with an existing key (or pass api_key=None to mint a brand-new key)
+res = api.redeem("FIN-XXXX-XXXX-XXXX")
+print("new balance:", res["credits_balance"])
+```
+
+
 ## Quickstart (30 seconds)
 
 ```bash
