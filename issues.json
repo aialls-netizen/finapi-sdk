@@ -1,0 +1,62 @@
+[
+  {
+    "title": "Add retry & error-handling tests for FinAPIClient (MockTransport)",
+    "labels": ["good first issue", "python"],
+    "size": "S",
+    "body": "## Goal\nAdd comprehensive unit tests for `FinAPIClient` using `httpx.MockTransport` (no real API calls).\n\n## Tasks\n- Test successful `quote`, `history`, `usage`, and `redeem` responses.\n- Test that `429` and `503` responses trigger exponential backoff retries and succeed on a subsequent `200`.\n- Test that a non-JSON `502` raises `FinAPIError` with the right `status_code`.\n\n## Acceptance criteria\n- New tests live in `tests/test_client_retry.py` and pass with `pytest -q`.\n- No new runtime dependencies added.\n\n**Reward (size S):** 30 days of doubled free-tier quota upon merge."
+  },
+  {
+    "title": "Add runnable Python examples for FX, crypto, and A-share watchlists",
+    "labels": ["good first issue", "examples"],
+    "size": "S",
+    "body": "## Goal\nAdd an `examples/` directory with copy-paste-runnable Python scripts.\n\n## Tasks\n- `examples/watchlist.py` that fetches a mixed list (`EURUSD`, `BTCUSDT`, `SH600519`) and prints a formatted table.\n- Read `FINAPI_BASE_URL` and `FINAPI_API_KEY` from environment variables (never hardcode keys).\n- Handle `FinAPIError` gracefully and print a helpful hint to get a free API key.\n\n## Acceptance criteria\n- Script runs cleanly with `python examples/watchlist.py`.\n- README updated with a link to `examples/`.\n\n**Reward (size S):** 30 days of doubled free-tier quota upon merge."
+  },
+  {
+    "title": "Add zero-dependency CLI command `finapi` (argparse)",
+    "labels": ["good first issue", "python"],
+    "size": "S",
+    "body": "## Goal\nExpose a simple command-line interface so developers can test FinAPI from their terminal without writing Python code.\n\n## Tasks\n- Add `finapi_sdk/cli.py` using standard-library `argparse` (no Typer/Click dependency).\n- Subcommands: `quote <SYMBOL>`, `history <SYMBOL> [--interval 1d] [--limit 10]`, `usage`.\n- Register `finapi = finapi_sdk.cli:main` under `[project.scripts]` in `pyproject.toml`.\n- Support `--base-url` flag and `FINAPI_BASE_URL` env var.\n\n## Acceptance criteria\n- `python -m finapi_sdk.cli quote EURUSD` works (via `python -m` or console script).\n- Basic CLI tests included.\n\n**Reward (size S):** 30 days of doubled free-tier quota upon merge."
+  },
+  {
+    "title": "Build zero-dependency TypeScript/JavaScript SDK (sdk-ts/)",
+    "labels": ["good first issue", "typescript"],
+    "size": "M",
+    "body": "## Goal\nProvide an official TypeScript client using native `fetch` (Node 18+ / browsers).\n\n## Tasks\n- Create `sdk-ts/` with `package.json`, `tsconfig.json`, and `src/index.ts` exporting `FinAPIClient`.\n- Methods: `quote(symbol)`, `history(symbol, options)`, `redeem(code)`, `usage()`.\n- Never expose secrets in browser-bundled builds without documenting CORS implications.\n- Include a minimal `vitest` or `node:test` unit test with mocked `fetch`.\n\n## Acceptance criteria\n- `npm install && npm run build` succeeds in `sdk-ts/`.\n- English README section added showing TS usage.\n\n**Reward (size M):** 90 days of Pro-equivalent API credits upon merge."
+  },
+  {
+    "title": "Add AsyncFinAPIClient (httpx.AsyncClient) for async workloads",
+    "labels": ["good first issue", "python"],
+    "size": "M",
+    "body": "## Goal\nSupport async applications (FastAPI services, async bots) without blocking the event loop.\n\n## Tasks\n- Implement `AsyncFinAPIClient` in `finapi_sdk/async_client.py` with the same methods as `FinAPIClient` (`async def quote`, `history`, `redeem`, `usage`, `close`, plus async context manager).\n- Mirror retry/backoff behavior using `asyncio.sleep`.\n- Export from `finapi_sdk/__init__.py`.\n\n## Acceptance criteria\n- Unit tests using `httpx.MockTransport` + `asyncio.run` (no pytest-asyncio dependency required).\n\n**Reward (size M):** 90 days of Pro-equivalent API credits upon merge."
+  },
+  {
+    "title": "Build a live multi-asset HTML dashboard example (lightweight-charts)",
+    "labels": ["good first issue", "examples", "frontend"],
+    "size": "M",
+    "body": "## Goal\nCreate `examples/dashboard/` — a static HTML page showing side-by-side charts for FX, crypto, and A-share symbols using TradingView's open-source `lightweight-charts` CDN.\n\n## Tasks\n- Symbol switcher (EURUSD, BTCUSDT, SH600519) and interval selector.\n- Calls `/api/history` via `fetch` and renders candlesticks.\n- Displays `X-Cached` or data timestamp prominently so users know data freshness.\n\n## Acceptance criteria\n- Opens directly in a browser and works with user-supplied API base URL and key stored in memory only (not localStorage).\n\n**Reward (size M):** 90 days of Pro-equivalent API credits upon merge."
+  },
+  {
+    "title": "Add pandas DataFrame helper as an optional extra",
+    "labels": ["good first issue", "python"],
+    "size": "S",
+    "body": "## Goal\nMake it one line to convert historical OHLCV responses into a pandas DataFrame for research notebooks.\n\n## Tasks\n- Add `to_dataframe(history_response)` helper in `finapi_sdk/pandas_utils.py` (lazy-import `pandas`, raise a friendly install hint `pip install finapi-client[pandas]` if missing).\n- Add `[pandas]` optional dependency in `pyproject.toml`.\n- Return DataFrame indexed by UTC timestamp when timestamps are present.\n\n## Acceptance criteria\n- Unit tests pass (skip cleanly if pandas not installed).\n\n**Reward (size S):** 30 days of doubled free-tier quota upon merge."
+  },
+  {
+    "title": "Translate README into Spanish, Portuguese, and Japanese",
+    "labels": ["good first issue", "documentation"],
+    "size": "S",
+    "body": "## Goal\nHelp global developers discover FinAPI by providing localized READMEs.\n\n## Tasks\n- Create `README.es.md`, `README.pt-BR.md`, and `README.ja.md` translating the current README (code identifiers stay in English).\n- Link all translations at the top of `README.md`.\n\n## Acceptance criteria\n- Natural, technical phrasing (no machine-translation artifacts for technical terms).\n\n**Reward (size S):** 30 days of doubled free-tier quota upon merge (pick ONE language per PR so multiple contributors can join)."
+  },
+  {
+    "title": "Create a Backtrader-compatible data feed adapter example",
+    "labels": ["good first issue", "quant", "integrations"],
+    "size": "M",
+    "body": "## Goal\nHelp quant traders backtest strategies using FinAPI historical bars inside Backtrader.\n\n## Tasks\n- Add `examples/backtrader_feed/` with a data feed adapter and a runnable sample SMA crossover strategy.\n- Document rate limits and recommended `interval` / `limit` usage so backfills do not burn free quota.\n\n## Acceptance criteria\n- Documented setup steps and clean structure. (Backtrader is a heavy optional dependency — keep it isolated to `examples/backtrader_feed/requirements.txt` and mock test the data mapping.)\n\n**Reward (size M):** 90 days of Pro-equivalent API credits upon merge; high-visibility integration leads may also qualify for a 15–20% net-revenue affiliate partnership."
+  },
+  {
+    "title": "Set up GitHub Actions CI matrix for Python 3.9–3.12",
+    "labels": ["good first issue", "ci"],
+    "size": "S",
+    "body": "## Goal\nAdd a CI workflow `.github/workflows/ci.yml` running unit tests across Python 3.9, 3.10, 3.11, and 3.12 on `ubuntu-latest`.\n\n## Tasks\n- Trigger on `push` to `main` and on `pull_request`.\n- Run `pip install -e \".[dev]\"` and `pytest -q`.\n- IMPORTANT: Do not pass any repository secrets into fork PR workflows.\n\n## Acceptance criteria\n- CI badge added to README.\n- Workflow passes on the PR itself.\n\n**Reward (size S):** 30 days of doubled free-tier quota upon merge."
+  }
+]

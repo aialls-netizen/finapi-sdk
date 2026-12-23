@@ -1,0 +1,68 @@
+# Uses FREE GitHub-hosted public runners to run global latency probes against FinAPI
+# every 6 hours and commit a public benchmark report (builds social proof + free monitoring).
+name: Global API Benchmark
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run latency benchmark (stdlib only)
+        env:
+          FINAPI_BASE_URL: ${{ vars.FINAPI_BASE_URL }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request, urllib.error
+          from datetime import datetime, timezone
+
+          base = os.environ.get("FINAPI_BASE_URL", "").rstrip("/")
+          if not base:
+              print("Set repository variable FINAPI_BASE_URL to enable probing.")
+              raise SystemExit(0)
+
+          targets = ["/healthz", "/openapi.json"]
+          results = []
+          for t in targets:
+              times, ok = [], True
+              for _ in range(3):
+                  start = time.perf_counter()
+                  try:
+                      req = urllib.request.Request(base + t, headers={"User-Agent": "finapi-gh-benchmark/1.0"})
+                      with urllib.request.urlopen(req, timeout=15) as r:
+                          r.read()
+                          if r.status >= 400: ok = False
+                  except Exception as e:
+                      ok = False
+                  times.append(round((time.perf_counter() - start) * 1000, 1))
+              results.append({"endpoint": t, "ok": ok, "avg_ms": round(sum(times)/len(times), 1), "min_ms": min(times), "runs_ms": times})
+
+          os.makedirs("benchmarks", exist_ok=True)
+          ts = datetime.now(timezone.utc).isoformat()
+          with open("benchmarks/latest.json", "w") as f:
+              json.dump({"generated_at_utc": ts, "base_url": base, "results": results}, f, indent=2)
+
+          with open("benchmarks/README.md", "w") as f:
+              f.write(f"# FinAPI Public Latency Benchmark\n\nLast probe (GitHub Actions runner): `{ts}`\n\n")
+              f.write("| Endpoint | Reachable | Avg (ms) | Min (ms) |\n|---|---|---|---|\n")
+              for r in results:
+                  f.write(f"| `{r['endpoint']}` | {'Yes' if r['ok'] else 'No'} | {r['avg_ms']} | {r['min_ms']} |\n")
+          print(json.dumps(results, indent=2))
+          PY
+
+      - name: Commit benchmark report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add benchmarks/
+          git diff --cached --quiet || git commit -m "chore(benchmark): update global latency report [skip ci]"
+          git push

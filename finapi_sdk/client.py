@@ -1,0 +1,88 @@
+"""Official lightweight Python client for FinAPI."""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Optional
+
+import httpx
+
+
+class FinAPIError(Exception):
+    def __init__(self, message: str, status_code: Optional[int] = None, code: Optional[str] = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
+class FinAPIClient:
+    """Synchronous client for FinAPI with automatic retries on 429/5xx.
+
+    Example:
+        from finapi_sdk import FinAPIClient
+        with FinAPIClient("https://api.example.com", api_key="fin_...") as api:
+            print(api.quote("EURUSD"))
+            print(api.redeem("FIN-XXXX-XXXX-XXXX"))
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: Optional[str] = None,
+        timeout: float = 15.0,
+        max_retries: int = 3,
+        transport: Optional[httpx.BaseTransport] = None,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.max_retries = max_retries
+        headers = {}
+        if api_key:
+            headers["X-API-Key"] = api_key
+        self._client = httpx.Client(base_url=self.base_url, headers=headers, timeout=timeout, transport=transport)
+
+    def __enter__(self) -> "FinAPIClient":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _request(self, method: str, path: str, **kwargs) -> Any:
+        attempt = 0
+        while True:
+            resp = self._client.request(method, path, **kwargs)
+            if resp.status_code in (429, 502, 503, 504) and attempt < self.max_retries:
+                retry_after = resp.headers.get("Retry-After")
+                delay = float(retry_after) if retry_after and retry_after.isdigit() else min(0.5 * (2 ** attempt), 5.0)
+                time.sleep(delay)
+                attempt += 1
+                continue
+            break
+
+        try:
+            data = resp.json()
+        except ValueError:
+            raise FinAPIError(f"Non-JSON response (HTTP {resp.status_code})", status_code=resp.status_code)
+
+        if resp.status_code >= 400:
+            msg = data.get("message") if isinstance(data, dict) else str(data)
+            code = data.get("error") if isinstance(data, dict) else None
+            raise FinAPIError(msg or f"HTTP {resp.status_code}", status_code=resp.status_code, code=code)
+        return data
+
+    def quote(self, symbol: str, market: Optional[str] = None) -> dict[str, Any]:
+        params: dict[str, Any] = {"symbol": symbol}
+        if market:
+            params["market"] = market
+        return self._request("GET", "/api/quote", params=params)
+
+    def history(self, symbol: str, interval: str = "1d", limit: int = 100) -> dict[str, Any]:
+        return self._request("GET", "/api/history", params={"symbol": symbol, "interval": interval, "limit": limit})
+
+    def redeem(self, code: str) -> dict[str, Any]:
+        return self._request("POST", "/v1/billing/redeem", json={"code": code})
+
+    def usage(self) -> dict[str, Any]:
+        return self._request("GET", "/v1/billing/me")
