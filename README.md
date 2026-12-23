@@ -56,6 +56,10 @@ with FinAPIClient("https://finapi-site.pages.dev", api_key="YOUR_API_KEY") as ap
     # print(api.redeem("FIN-XXXX-XXXX-XXXX"))
 ```
 
+## Open-source MCP Server (`server/`)
+
+The production edge Worker behind our REST API and `/mcp` endpoint is open source under MIT in [`server/`](./server/README.md) — including D1 schema, KV order ledger, redeem-code billing, and self-hosting instructions.
+
 ## Features
 
 - Minimal dependency footprint (`httpx` only)

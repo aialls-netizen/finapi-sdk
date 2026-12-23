@@ -1,0 +1,25 @@
+name = "finapi-mcp-server"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# Set to "https://example.invalid" to run in self-contained edge-native mode
+# (quotes fetched directly from public feeds, billing in D1/KV).
+ORIGIN_URL = "https://example.invalid"
+# EDGE_NATIVE = "true"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "finapi-billing"
+database_id = "<your-d1-database-id>"
+
+[[kv_namespaces]]
+binding = "FINAPI_ORDERS"
+id = "<your-kv-namespace-id>"
+
+# Secrets — set with Wrangler CLI (never commit real values):
+#   npx wrangler secret put ORDER_ADMIN_TOKEN
+#   npx wrangler secret put ORIGIN_SECRET
+# Optional origin-proxy mode (forward to your own FastAPI origin):
+#   EDGE_NATIVE = "false" and set ORIGIN_URL to your origin.

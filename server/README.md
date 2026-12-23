@@ -1,0 +1,41 @@
+# FinAPI Edge MCP & Billing Server (MIT)
+
+This is the exact Cloudflare Worker code running FinAPI's production REST API and remote MCP server.
+
+## What it does
+- **MCP (Streamable HTTP)** at `POST /mcp`: `initialize`, `ping`, `tools/list`, `tools/call` with two tools:
+  - `get_quote(symbol)` — spot quote for FX (`EURUSD`), crypto (`BTCUSDT`), or China A-share (`600519.SH`).
+  - `get_history(symbol, interval, limit)` — historical OHLCV bars.
+- **REST API**: `GET /api/quote`, `GET /api/history`, `POST /v1/keys/free`, `POST /v1/billing/redeem`, `GET /v1/billing/me`.
+- **Built-in monetization**: free tier (500 req/day, 5 rpm) + prepaid credits packs ($9/$19/$49, 60 rpm, 180-day expiry) with SHA-256 hashed keys and codes in D1. One-click free key provisioning and code redemption (with optional auto-creation of a new key when redeeming without an existing key).
+- **Payment order ledger**: buyers can report a PayPal Transaction ID via `POST /v1/orders/submit` (deduplicated by `txid` in KV). Admin endpoints live only under `/internal/*` behind a Bearer token (`safeEqual` comparison); `/v1/admin/*` is hard-blocked with 404.
+
+## Upstream data sources (no API keys required for feeds)
+- FX: Frankfurter (ECB daily reference rates) with open.er-api.com fallback.
+- Crypto: Coinbase spot/candles with Kraken and Binance.US fallbacks.
+- China A-shares: Tencent quote/kline endpoints (`qt.gtimg.cn` / `ifzq.gtimg.cn`).
+
+## Self-host on your own Cloudflare account (free tier works)
+
+1. Create D1 and KV resources:
+   ```bash
+   npx wrangler d1 create finapi-billing
+   npx wrangler kv namespace create FINAPI_ORDERS
+   ```
+2. Copy `wrangler.example.toml` to `wrangler.toml` and fill in the two resource IDs.
+3. Apply `schema.sql` and set secrets:
+   ```bash
+   npx wrangler d1 execute finapi-billing --remote --file=schema.sql
+   npx wrangler secret put ORDER_ADMIN_TOKEN
+   npx wrangler secret put ORIGIN_SECRET
+   ```
+4. Deploy:
+   ```bash
+   npx wrangler deploy
+   ```
+5. Point your MCP client at `https://<your-worker>.workers.dev/mcp` with header `X-API-Key` (obtain a key via `POST https://<your-worker>.workers.dev/v1/keys/free`).
+
+## Security notes
+- API keys and redeem codes are stored as SHA-256 hashes; plaintext keys are shown once at creation.
+- Admin endpoints require `Authorization: Bearer <ORDER_ADMIN_TOKEN>` under `/internal/*` and return 401 otherwise.
+- Public `/v1/admin/*` always returns 404.
