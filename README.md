@@ -7,7 +7,7 @@ Official Python client for **FinAPI** — unified foreign exchange, cryptocurren
 Get a free API key instantly (no signup, 500 requests/day):
 
 ```bash
-curl -X POST https://finapi-edge-gateway.ltgjjt.workers.dev/v1/keys/free
+curl -X POST https://finapi-site.pages.dev/v1/keys/free
 ```
 
 Or with the Python SDK:
@@ -19,7 +19,7 @@ from finapi_sdk import FinAPIClient
 info = FinAPIClient.issue_free_key()
 key = info["api_key"]
 
-with FinAPIClient(api_key=key) as api:  # default base URL points to live global edge
+with FinAPIClient(api_key=key) as api:  # default base URL is reachable worldwide (including mainland China)
     print(api.quote("EURUSD"))      # ECB reference FX rate
     print(api.quote("BTCUSDT"))     # live BTC spot price
     print(api.quote("600519.SH"))   # China A-share quote
@@ -40,7 +40,7 @@ pip install git+https://github.com/aialls-netizen/finapi-sdk.git
 ```python
 from finapi_sdk import FinAPIClient
 
-with FinAPIClient("https://finapi-edge-gateway.ltgjjt.workers.dev", api_key="YOUR_API_KEY") as api:
+with FinAPIClient("https://finapi-site.pages.dev", api_key="YOUR_API_KEY") as api:
     # 1. Quote across markets
     print(api.quote("EURUSD"))
     print(api.quote("BTCUSDT"))
@@ -79,9 +79,9 @@ MIT — see [LICENSE](LICENSE).
 
 ## MCP Server (for Claude, Cursor, and AI Agents)
 
-FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.0, Streamable HTTP remote server). You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
+FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.1, Streamable HTTP remote server). The default endpoint `https://finapi-site.pages.dev` works both globally and from mainland China; overseas clients can also use the direct Worker mirror `https://finapi-edge-gateway.ltgjjt.workers.dev`. You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
 
-- **Endpoint:** `https://finapi-edge-gateway.ltgjjt.workers.dev/mcp`
+- **Endpoint:** `https://finapi-site.pages.dev/mcp`
 - **Tools:** `get_quote(symbol)` and `get_history(symbol, interval, limit)`
 - **Registry entry:** https://registry.modelcontextprotocol.io/v0.1/servers/io.github.aialls-netizen%2Ffinapi/versions/latest
 - **API docs & OpenAPI 3.0 spec:** https://finapi-site.pages.dev/docs · https://finapi-site.pages.dev/openapi.json
@@ -90,7 +90,7 @@ FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netize
 ### Claude Code CLI
 
 ```bash
-claude mcp add --transport http finapi https://finapi-edge-gateway.ltgjjt.workers.dev/mcp --header "X-API-Key: YOUR_FINAPI_KEY"
+claude mcp add --transport http finapi https://finapi-site.pages.dev/mcp --header "X-API-Key: YOUR_FINAPI_KEY"
 ```
 
 ### Cursor / Claude Desktop (`mcpServers` config)
@@ -99,12 +99,12 @@ claude mcp add --transport http finapi https://finapi-edge-gateway.ltgjjt.worker
 {
   "mcpServers": {
     "finapi": {
-      "url": "https://finapi-edge-gateway.ltgjjt.workers.dev/mcp",
+      "url": "https://finapi-site.pages.dev/mcp",
       "headers": { "X-API-Key": "YOUR_FINAPI_KEY" }
     }
   }
 }
 ```
 
-Get an API key: email `16666181244@163.com` for a free key (500 requests/day), or buy a one-time credits pack ($9 / $19 / $49) on the [pricing page](https://finapi-site.pages.dev/) and redeem it on the [Redeem page](https://finapi-site.pages.dev/redeem).
+Get an API key instantly: run `curl -X POST https://finapi-site.pages.dev/v1/keys/free` or click **Get Instant Free API Key** on the [homepage](https://finapi-site.pages.dev/) (500 requests/day, no signup), or buy a one-time credits pack ($9 / $19 / $49) on the [pricing page](https://finapi-site.pages.dev/) and redeem it on the [Redeem page](https://finapi-site.pages.dev/redeem).
 

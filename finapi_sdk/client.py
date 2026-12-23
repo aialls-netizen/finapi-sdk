@@ -15,7 +15,8 @@ class FinAPIError(Exception):
         self.code = code
 
 
-DEFAULT_BASE_URL = "https://finapi-edge-gateway.ltgjjt.workers.dev"
+DEFAULT_BASE_URL = "https://finapi-site.pages.dev"
+# Overseas direct Worker mirror: https://finapi-edge-gateway.ltgjjt.workers.dev
 
 
 class FinAPIClient:
