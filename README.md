@@ -47,3 +47,35 @@ Open a PR that passes CI and reference the issue number. Include your GitHub use
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## MCP Server (for Claude, Cursor, and AI Agents)
+
+FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.0, Streamable HTTP remote server). You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
+
+- **Endpoint:** `https://finapi-edge-gateway.ltgjjt.workers.dev/mcp`
+- **Tools:** `get_quote(symbol)` and `get_history(symbol, interval, limit)`
+- **Registry entry:** https://registry.modelcontextprotocol.io/v0.1/servers/io.github.aialls-netizen%2Ffinapi/versions/latest
+- **API docs & OpenAPI 3.0 spec:** https://finapi-site.pages.dev/docs · https://finapi-site.pages.dev/openapi.json
+- **Pricing & redeem codes:** https://finapi-site.pages.dev/ · https://finapi-site.pages.dev/redeem (free tier: 500 requests/day)
+
+### Claude Code CLI
+
+```bash
+claude mcp add --transport http finapi https://finapi-edge-gateway.ltgjjt.workers.dev/mcp --header "X-API-Key: YOUR_FINAPI_KEY"
+```
+
+### Cursor / Claude Desktop (`mcpServers` config)
+
+```json
+{
+  "mcpServers": {
+    "finapi": {
+      "url": "https://finapi-edge-gateway.ltgjjt.workers.dev/mcp",
+      "headers": { "X-API-Key": "YOUR_FINAPI_KEY" }
+    }
+  }
+}
+```
+
+Get an API key: email `16666181244@163.com` for a free key (500 requests/day), or buy a one-time credits pack ($9 / $19 / $49) on the [pricing page](https://finapi-site.pages.dev/) and redeem it on the [Redeem page](https://finapi-site.pages.dev/redeem).
+
