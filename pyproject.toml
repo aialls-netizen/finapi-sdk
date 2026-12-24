@@ -11,7 +11,26 @@ requires-python = ">=3.9"
 license = {text = "MIT"}
 authors = [{name = "FinAPI Contributors"}]
 dependencies = ["httpx>=0.24.0"]
-keywords = ["finance", "forex", "crypto", "a-share", "market-data", "api"]
+keywords = ["finance", "forex", "crypto", "a-share", "market-data", "api", "mcp", "model-context-protocol"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Office/Business :: Financial :: Investment",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.urls]
+Homepage = "https://finapi-site.pages.dev/"
+Documentation = "https://finapi-site.pages.dev/docs"
+Repository = "https://github.com/aialls-netizen/finapi-sdk"
+Issues = "https://github.com/aialls-netizen/finapi-sdk/issues"
+Changelog = "https://github.com/aialls-netizen/finapi-sdk/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
