@@ -418,6 +418,255 @@ async function handleInternalStats(request, env) {
   }, 200);
 }
 
+// ---------- Self-serve BTC checkout (on-chain verification via public Esplora APIs, D1 auto-delivery) ----------
+
+const DEFAULT_BTC_ADDRESS = "1MLcB51Zya52oV445GZGMn1qqeYEAJ67Ds";
+const BTC_ORDER_WINDOW_SEC = 24 * 3600; // orders remain payable for 24h (advisory quote lock 30 min)
+
+function btcReceivingAddress(env) {
+  return String(env.BTC_RECEIVING_ADDRESS || DEFAULT_BTC_ADDRESS).trim();
+}
+
+async function ensureBtcTable(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS btc_orders (
+      order_id TEXT PRIMARY KEY,
+      pack TEXT NOT NULL,
+      expected_sats INTEGER NOT NULL,
+      btc_usd_rate REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      txid TEXT,
+      paid_sats INTEGER DEFAULT 0,
+      code_plain TEXT,
+      ip_hash TEXT,
+      created_at INTEGER NOT NULL,
+      paid_at INTEGER
+    )`
+  ).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_btc_orders_created ON btc_orders(created_at)").run();
+}
+
+function randomIntRange(min, maxInclusive) {
+  const span = maxInclusive - min + 1;
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return min + (arr[0] % span);
+}
+
+async function handleBtcCreateOrder(request, env) {
+  if (!env.DB) return jsonResponse({ error: "billing_unavailable" }, 503);
+  let body = {};
+  try { body = await request.json(); } catch (_) { /* empty body allowed with default pack */ }
+  const pack = String(body.pack || "pro_19");
+  const spec = PACK_CATALOG[pack];
+  if (!spec) return jsonResponse({ error: "invalid_pack", message: "pack must be starter_9 | pro_19 | team_49" }, 400);
+
+  await ensureBtcTable(env);
+  const ip = request.headers.get("CF-Connecting-IP") || "0.0.0.0";
+  const ipHash = await sha256Hex("btcip:" + ip);
+  const now = nowSec();
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM btc_orders WHERE ip_hash = ? AND created_at > ?")
+    .bind(ipHash, now - 3600).first();
+  if (Number(recent?.n || 0) >= 10) {
+    return jsonResponse({ error: "btc_order_rate_limit", message: "Too many BTC orders from this network in the last hour. Please retry later or use an existing order link." }, 429);
+  }
+
+  const spot = await fetchCryptoSpot("BTCUSDT");
+  const rate = Number(spot.price);
+  if (!(rate > 1000)) return jsonResponse({ error: "btc_price_unavailable", message: "Could not fetch BTC/USD reference rate. Please retry in a moment." }, 503);
+
+  // Lock in sats: 1.5% volatility buffer, rounded down to 10 sats, plus a unique 11..109 satoshi fingerprint
+  // so concurrent orders for the same pack never collide on-chain.
+  const baseSats = Math.floor((spec.amount_usd * 1.015) / rate * 1e8 / 10) * 10;
+  let expectedSats = baseSats + randomIntRange(11, 109);
+  for (let i = 0; i < 8; i++) {
+    const clash = await env.DB.prepare("SELECT order_id FROM btc_orders WHERE expected_sats = ? AND status != 'expired' AND created_at > ? LIMIT 1")
+      .bind(expectedSats, now - BTC_ORDER_WINDOW_SEC).first();
+    if (!clash) break;
+    expectedSats = baseSats + randomIntRange(11, 109);
+  }
+
+  const orderId = "btc_" + randomHex(12);
+  await env.DB.prepare("INSERT INTO btc_orders (order_id, pack, expected_sats, btc_usd_rate, status, ip_hash, created_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)")
+    .bind(orderId, pack, expectedSats, rate, ipHash, now).run();
+
+  if (randomIntRange(1, 10) === 1) {
+    await env.DB.prepare("DELETE FROM btc_orders WHERE status != 'paid' AND created_at < ?").bind(now - 3 * 86400).run().catch(() => {});
+  }
+
+  const addr = btcReceivingAddress(env);
+  const btcStr = (expectedSats / 1e8).toFixed(8);
+  return jsonResponse({
+    order_id: orderId,
+    pack,
+    pack_label: spec.label,
+    credits: spec.credits,
+    days: spec.days,
+    usd: spec.amount_usd,
+    btc_usd_rate: rate,
+    address: addr,
+    sats: expectedSats,
+    btc_amount: btcStr,
+    btc_uri: `bitcoin:${addr}?amount=${btcStr}`,
+    status: "pending",
+    confirmations_required: 1,
+    price_lock_note: "Quote reference locked at creation; orders remain valid for 24 hours.",
+    created_at: now,
+    expires_at: now + BTC_ORDER_WINDOW_SEC,
+    poll_url: `/v1/btc/orders/${orderId}`,
+  }, 201, { "Cache-Control": "no-store" });
+}
+
+async function fetchBtcAddressActivity(addr) {
+  const bases = ["https://mempool.space/api", "https://blockstream.info/api"];
+  for (const base of bases) {
+    try {
+      const [confR, memR, tipR] = await Promise.allSettled([
+        fetchJsonWithTimeout(`${base}/address/${addr}/txs`, 5500),
+        fetchJsonWithTimeout(`${base}/address/${addr}/txs/mempool`, 5000),
+        fetchJsonWithTimeout(`${base}/blocks/tip/height`, 4500),
+      ]);
+      const confirmedTxs = confR.status === "fulfilled" && Array.isArray(confR.value) ? confR.value : null;
+      if (!confirmedTxs) throw new Error("confirmed tx list unavailable");
+      const mempoolTxs = memR.status === "fulfilled" && Array.isArray(memR.value) ? memR.value : [];
+      const tipHeight = tipR.status === "fulfilled" && Number(tipR.value) > 0 ? Number(tipR.value) : null;
+      return { confirmedTxs, mempoolTxs, tipHeight };
+    } catch (_) { /* try next esplora mirror */ }
+  }
+  throw new Error("all esplora mirrors unreachable");
+}
+
+function satsToAddr(tx, addr) {
+  let s = 0;
+  for (const o of tx.vout || []) {
+    if (o && o.scriptpubkey_address === addr) s += Number(o.value || 0);
+  }
+  return s;
+}
+
+async function fulfillBtcOrder(env, row, paidSats, txids) {
+  const spec = PACK_CATALOG[row.pack];
+  if (!spec) throw new Error("unknown pack on order");
+  const code = generatePlainCode();
+  const ch = await sha256Hex(code);
+  const now = nowSec();
+  await env.DB.prepare("INSERT INTO redeem_codes (code_hash, code_prefix, pack, credits, days, order_ref, created_at, code_plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(ch, code.slice(0, 7), row.pack, spec.credits, spec.days, "BTC-" + row.order_id, now, code).run();
+  const upd = await env.DB.prepare("UPDATE btc_orders SET status = 'paid', txid = ?, paid_sats = ?, code_plain = ?, paid_at = ? WHERE order_id = ? AND status != 'paid'")
+    .bind(txids.join(","), paidSats, code, now, row.order_id).run();
+  if (!upd.meta || upd.meta.changes !== 1) {
+    // Another concurrent poll won fulfillment — discard our unused duplicate code and return the winner's code.
+    await env.DB.prepare("DELETE FROM redeem_codes WHERE code_hash = ? AND used_by IS NULL").bind(ch).run();
+    const cur = await env.DB.prepare("SELECT code_plain, txid, paid_sats FROM btc_orders WHERE order_id = ?").bind(row.order_id).first();
+    return { code: cur.code_plain, txid: cur.txid, paidSats: Number(cur.paid_sats || paidSats) };
+  }
+  return { code, txid: txids.join(","), paidSats };
+}
+
+async function handleBtcOrderStatus(env, orderId) {
+  if (!env.DB) return jsonResponse({ error: "billing_unavailable" }, 503);
+  await ensureBtcTable(env);
+  const row = await env.DB.prepare("SELECT * FROM btc_orders WHERE order_id = ?").bind(orderId).first();
+  if (!row) return jsonResponse({ error: "not_found", message: "Order not found." }, 404);
+
+  const spec = PACK_CATALOG[row.pack] || {};
+  const base = {
+    order_id: row.order_id,
+    pack: row.pack,
+    pack_label: spec.label || row.pack,
+    credits: spec.credits,
+    days: spec.days,
+    expected_sats: Number(row.expected_sats),
+    sats: Number(row.expected_sats),
+    address: btcReceivingAddress(env),
+    btc_amount: (Number(row.expected_sats) / 1e8).toFixed(8),
+    created_at: Number(row.created_at),
+    expires_at: Number(row.created_at) + BTC_ORDER_WINDOW_SEC,
+  };
+  const paidPayload = (code, txid, paidSats) => ({
+    ...base, status: "paid", code, txid, paid_sats: paidSats,
+    confirmations: 1,
+    message: "Payment confirmed. Your redemption code is ready below — redeem it on any API key (or leave API key blank to mint a fresh one).",
+  });
+
+  if (row.status === "paid" && row.code_plain) {
+    return jsonResponse(paidPayload(row.code_plain, row.txid, Number(row.paid_sats || row.expected_sats)), 200, { "Cache-Control": "no-store" });
+  }
+
+  const now = nowSec();
+  if (now > Number(row.created_at) + BTC_ORDER_WINDOW_SEC) {
+    return jsonResponse({ ...base, status: "expired", paid_sats: 0, message: "This order expired after 24 hours without confirmed payment. Please create a fresh order." }, 200, { "Cache-Control": "no-store" });
+  }
+
+  let activity;
+  try {
+    activity = await fetchBtcAddressActivity(base.address);
+  } catch (e) {
+    return jsonResponse({ ...base, status: row.status === "seen" ? "confirming" : "pending", paid_sats: Number(row.paid_sats || 0), chain_check_deferred: true, message: "Chain scan briefly unavailable; retrying automatically..." }, 200, { "Cache-Control": "no-store" });
+  }
+
+  // Exclude txids already credited to other orders so one payment can never buy two packs.
+  const usedRows = (await env.DB.prepare("SELECT order_id, txid FROM btc_orders WHERE txid IS NOT NULL AND order_id != ?").bind(orderId).all()).results || [];
+  const usedTx = new Set();
+  for (const r of usedRows) for (const t of String(r.txid || "").split(",")) if (t) usedTx.add(t);
+
+  let confirmedSats = 0, mempoolSats = 0, maxBlockHeight = 0;
+  const matchedTxids = [];
+  const allTxs = [
+    ...activity.confirmedTxs.map((t) => ({ t, confirmed: true })),
+    ...activity.mempoolTxs.map((t) => ({ t, confirmed: false })),
+  ];
+  for (const { t, confirmed } of allTxs) {
+    if (!t || !t.txid || usedTx.has(t.txid)) continue;
+    const outSats = satsToAddr(t, base.address);
+    if (outSats <= 0) continue;
+    const bTime = Number(t.status?.block_time || 0);
+    if (confirmed && bTime && bTime < Number(row.created_at) - 180) continue;
+
+    // Qualify exact-satoshi fingerprint (or slight overpay up to 0.001 BTC), plus confirmed post-order partial top-ups.
+    const hasExactOut = (t.vout || []).some((o) => o && o.scriptpubkey_address === base.address
+      && Number(o.value) >= Number(row.expected_sats) && Number(o.value) <= Number(row.expected_sats) + 100000);
+    const isPostOrderTopUp = confirmed && bTime >= Number(row.created_at) && outSats <= Number(row.expected_sats);
+    if (!hasExactOut && !isPostOrderTopUp) continue;
+
+    if (confirmed) {
+      confirmedSats += outSats;
+      maxBlockHeight = Math.max(maxBlockHeight, Number(t.status?.block_height || 0));
+    } else {
+      mempoolSats += outSats;
+    }
+    matchedTxids.push(t.txid);
+  }
+
+  const totalSats = confirmedSats + mempoolSats;
+  if (confirmedSats >= Number(row.expected_sats)) {
+    const res = await fulfillBtcOrder(env, row, confirmedSats, matchedTxids);
+    return jsonResponse(paidPayload(res.code, res.txid, res.paidSats), 200, { "Cache-Control": "no-store" });
+  }
+
+  if (totalSats >= Number(row.expected_sats)) {
+    if (row.status !== "seen") {
+      await env.DB.prepare("UPDATE btc_orders SET status = 'seen', paid_sats = ? WHERE order_id = ? AND status = 'pending'").bind(totalSats, orderId).run();
+    }
+    return jsonResponse({
+      ...base, status: "confirming", paid_sats: totalSats, confirmed_sats: confirmedSats,
+      txids: matchedTxids,
+      message: "Payment detected in mempool! Your code unlocks automatically after 1 network confirmation (typically ~10 minutes). You can leave this page open.",
+    }, 200, { "Cache-Control": "no-store" });
+  }
+
+  if (totalSats > 0) {
+    return jsonResponse({
+      ...base, status: "partial", paid_sats: totalSats,
+      remaining_sats: Number(row.expected_sats) - totalSats,
+      remaining_btc: ((Number(row.expected_sats) - totalSats) / 1e8).toFixed(8),
+      message: "Partial payment received. Send the remaining sats to the same address to unlock your code automatically.",
+    }, 200, { "Cache-Control": "no-store" });
+  }
+
+  return jsonResponse({ ...base, status: "pending", paid_sats: 0, message: "Waiting for your BTC transaction..." }, 200, { "Cache-Control": "no-store" });
+}
+
 // ---------- Real market data fetchers (Cloudflare edge egress tested 2026-12-24) ----------
 
 function normalizeSymbol(raw) {
@@ -833,6 +1082,9 @@ export default {
       if (!env.DB) return jsonResponse({ error: "billing_db_not_bound" }, 503);
       if (url.pathname === "/mcp") return handleEdgeMcp(request, env);
       if (url.pathname === "/v1/billing/redeem" && request.method === "POST") return handleEdgeRedeem(request, env);
+      if (url.pathname === "/v1/btc/orders" && request.method === "POST") return handleBtcCreateOrder(request, env);
+      const btcStatusMatch = url.pathname.match(/^\/v1\/btc\/orders\/(btc_[0-9a-f]{24})$/);
+      if (btcStatusMatch && request.method === "GET") return handleBtcOrderStatus(env, btcStatusMatch[1]);
       if (url.pathname === "/v1/billing/me" && request.method === "GET") return handleEdgeBillingMe(request, url, env);
       if (url.pathname === "/v1/packages") {
         return jsonResponse({ packages: Object.entries(PACK_CATALOG).map(([id, v]) => ({ id, ...v })), free_daily_limit: FREE_DAILY_LIMIT });
