@@ -3,6 +3,7 @@
 This is the exact Cloudflare Worker code running FinAPI's production REST API and remote MCP server.
 
 ## What it does
+- **Unauthenticated guest trial**: `initialize`, `ping`, `tools/list` are public. Without a key, `tools/call` for `get_quote` works as a per-IP guest trial (12 spot quotes/day, 3 req/min) with built-in self-serve upgrade hints; `get_history` and higher volume require `X-API-Key`.
 - **MCP (Streamable HTTP)** at `POST /mcp`: `initialize`, `ping`, `tools/list`, `tools/call` with two tools:
   - `get_quote(symbol)` — spot quote for FX (`EURUSD`), crypto (`BTCUSDT`), or China A-share (`600519.SH`).
   - `get_history(symbol, interval, limit)` — historical OHLCV bars.

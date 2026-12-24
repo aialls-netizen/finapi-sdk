@@ -213,6 +213,59 @@ async function checkMinuteRate(db, keyHash, limitRpm) {
   return count <= limitRpm;
 }
 
+const GUEST_QUOTE_DAILY_LIMIT = 12;
+const GUEST_QUOTE_RPM = 3;
+
+async function checkGuestDailyQuota(db, guestHash, limit) {
+  const day = new Date().toISOString().slice(0, 10);
+  const res = await db.prepare(
+    "INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, 1) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = req_count + 1 WHERE req_count < ?"
+  ).bind(guestHash, day, limit).run();
+  return (res.meta && res.meta.changes) === 1;
+}
+
+async function handleGuestMcpCall(request, rpc, env) {
+  const id = rpc && rpc.id !== undefined ? rpc.id : null;
+  const name = rpc && rpc.params && rpc.params.name;
+  const args = (rpc && rpc.params && rpc.params.arguments) || {};
+  const upgradeText = "Get a free API key (500 req/day, includes get_history and 5 req/min) by running: curl -X POST https://finapi-site.pages.dev/v1/keys/free — then pass header X-API-Key. Optional one-time credit packs: https://finapi-site.pages.dev/#pricing";
+
+  const isErrResult = (text) => jsonResponse({
+    jsonrpc: "2.0", id,
+    result: { content: [{ type: "text", text }], isError: true },
+  }, 200, { "Cache-Control": "no-store" });
+
+  if (rpc.method !== "tools/call") {
+    return jsonResponse({ jsonrpc: "2.0", error: { code: -32001, message: "Provide X-API-Key header for this method. " + upgradeText }, id }, 401);
+  }
+  if (name !== "get_quote") {
+    return isErrResult("Guest trial covers single-symbol spot quotes (get_quote) only. To use get_history or higher volume, " + upgradeText);
+  }
+  const symbol = typeof args.symbol === "string" ? args.symbol.trim().slice(0, 20) : "";
+  if (!symbol) return isErrResult("Missing symbol string (examples: EURUSD, BTCUSDT, ETHUSDT, 600519.SH, 000001.SZ).");
+
+  const ip = request.headers.get("CF-Connecting-IP") || "0.0.0.0";
+  const guestHash = "guest:" + (await sha256Hex(ip)).slice(0, 32);
+  const withinMin = await checkMinuteRate(env.DB, guestHash, GUEST_QUOTE_RPM);
+  if (!withinMin) {
+    return isErrResult("Guest trial rate limit (" + GUEST_QUOTE_RPM + " req/min per IP) reached. For immediate uninterrupted use, " + upgradeText);
+  }
+  const allowedDay = await checkGuestDailyQuota(env.DB, guestHash, GUEST_QUOTE_DAILY_LIMIT);
+  if (!allowedDay) {
+    return isErrResult("Daily guest trial quota (" + GUEST_QUOTE_DAILY_LIMIT + " free spot quotes/day per IP) exhausted. To keep going right now, " + upgradeText);
+  }
+  try {
+    const data = await fetchQuote(symbol);
+    data._guest_trial = { daily_limit_per_ip: GUEST_QUOTE_DAILY_LIMIT, note: "Unauthenticated trial. For 500 req/day and get_history, get a free API key.", key_url: "https://finapi-site.pages.dev/v1/keys/free" };
+    return jsonResponse({
+      jsonrpc: "2.0", id,
+      result: { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false },
+    }, 200, { "Cache-Control": "no-store" });
+  } catch (e) {
+    return isErrResult("Data fetch error for symbol '" + symbol + "': " + String(e && e.message || e));
+  }
+}
+
 async function authorizeAndBill(env, request, url, weight = 1) {
   const apiKey = getApiKeyFromReq(request, url);
   if (!apiKey) return { errorResponse: jsonResponse({ error: "invalid_api_key", message: "Provide a valid X-API-Key header. Get an instant free key at https://finapi-site.pages.dev" }, 401) };
@@ -590,7 +643,7 @@ async function handleEdgeMcp(request, env) {
       result: {
         protocolVersion: (rpc.params && rpc.params.protocolVersion) || "2025-06-18",
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "FinAPI", title: "FinAPI Market Data", version: "0.5.2" },
+        serverInfo: { name: "FinAPI", title: "FinAPI Market Data", version: "0.5.3" },
         instructions: "Use get_quote for FX, crypto, or China A-share spot quotes and get_history for OHLCV bars. Authenticate with X-API-Key header (instant free key: POST https://finapi-site.pages.dev/v1/keys/free).",
       }
     }, 200, { "Cache-Control": "no-store" });
@@ -615,10 +668,9 @@ async function handleEdgeMcp(request, env) {
       }
     }, 200, { "Cache-Control": "no-store" });
   }
-  // Tool discovery (initialize/ping/tools/list) is intentionally public above so directory health checks
-  // and MCP clients can inspect tool schemas without credentials; executing tools always requires a valid key.
+  // Public tool discovery plus strictly rate-limited per-IP guest spot quotes (get_quote only) for instant try-before-key.
   if (!apiKey) {
-    return jsonResponse({ jsonrpc: "2.0", error: { code: -32001, message: "Missing X-API-Key header. Get an instant free key at https://finapi-site.pages.dev/v1/keys/free" }, id }, 401);
+    return handleGuestMcpCall(request, rpc, env);
   }
   if (method === "tools/call") {
     const name = rpc.params?.name;

@@ -56,11 +56,18 @@ with FinAPIClient("https://finapi-site.pages.dev", api_key="YOUR_API_KEY") as ap
     # print(api.redeem("FIN-XXXX-XXXX-XXXX"))
 ```
 
-> Tool discovery (`initialize` / `tools/list`) is open for directory health checks and client previews; `tools/call` and REST data endpoints require `X-API-Key`.
+> Tool discovery (`initialize` / `tools/list`) is open. Without a key, `tools/call` (`get_quote` only) allows a guest trial of 12 spot quotes/day per IP (3 req/min); `get_history`, higher quotas and REST endpoints require `X-API-Key`.
 
 ## Open-source MCP Server (`server/`)
 
 The production edge Worker behind our REST API and `/mcp` endpoint is open source under MIT in [`server/`](./server/README.md) — including D1 schema, KV order ledger, redeem-code billing, and self-hosting instructions.
+
+## One-Click Install & Instant Guest Trial
+
+- [**Add to Cursor (1-click)**](cursor://anysphere.cursor-deeplink/mcp/install?name=finapi&config=eyJ1cmwiOiAiaHR0cHM6Ly9maW5hcGktc2l0ZS5wYWdlcy5kZXYvbWNwIiwgImhlYWRlcnMiOiB7IlgtQVBJLUtleSI6ICJZT1VSX0FQSV9LRVkifX0=) — opens Cursor with the FinAPI MCP server preconfigured (replace `YOUR_API_KEY`, or omit headers for guest trial). Get a free key instantly via `POST https://finapi-site.pages.dev/v1/keys/free` or click the button on the [homepage](https://finapi-site.pages.dev/) (auto-fills Cursor / VS Code buttons with your key).
+- [**Add to VS Code (1-click)**](vscode:mcp/install?%7B%22name%22%3A%20%22finapi%22%2C%20%22type%22%3A%20%22http%22%2C%20%22url%22%3A%20%22https%3A%2F%2Ffinapi-site.pages.dev%2Fmcp%22%2C%20%22headers%22%3A%20%7B%22X-API-Key%22%3A%20%22YOUR_API_KEY%22%7D%7D)
+- **Try without a key first**: connect to `https://finapi-site.pages.dev/mcp` and ask your AI to call `get_quote` — guest access allows **12 spot quotes/day per IP (3 req/min), no signup**. Key unlocks `get_history` and 500 req/day.
+- **Markets & intervals**: FX (`EURUSD`, `GBPUSD`, `USDJPY` — ECB reference), Crypto (`BTCUSDT`, `ETHUSDT`, `SOLUSDT` — Coinbase/Kraken, candles `1m`/`5m`/`15m`/`1h`/`6h`/`1d`), China A-shares (`600519.SH`, `000001.SZ`, `300750.SZ` — any SH/SZ code with Chinese name, adjusted daily bars).
 
 ## Features
 
@@ -85,7 +92,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## MCP Server (for Claude, Cursor, and AI Agents)
 
-FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.2, Streamable HTTP remote server). The default endpoint `https://finapi-site.pages.dev` works both globally and from mainland China; overseas clients can also use the direct Worker mirror `https://finapi-edge-gateway.ltgjjt.workers.dev`. You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
+FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.3, Streamable HTTP remote server). The default endpoint `https://finapi-site.pages.dev` works both globally and from mainland China; overseas clients can also use the direct Worker mirror `https://finapi-edge-gateway.ltgjjt.workers.dev`. You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
 
 - **Endpoint:** `https://finapi-site.pages.dev/mcp`
 - **Tools:** `get_quote(symbol)` and `get_history(symbol, interval, limit)`
