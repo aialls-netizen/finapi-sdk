@@ -577,9 +577,6 @@ async function handleEdgeMcp(request, env) {
   }
   if (request.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
   const apiKey = request.headers.get("X-API-Key") || new URL(request.url).searchParams.get("api_key");
-  if (!apiKey) {
-    return jsonResponse({ jsonrpc: "2.0", error: { code: -32001, message: "Missing X-API-Key header. Get an instant free key at https://finapi-site.pages.dev" }, id: null }, 401);
-  }
   let rpc;
   try { rpc = await request.json(); } catch { return jsonResponse({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null }, 400); }
   const method = rpc && rpc.method;
@@ -593,7 +590,7 @@ async function handleEdgeMcp(request, env) {
       result: {
         protocolVersion: (rpc.params && rpc.params.protocolVersion) || "2025-06-18",
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "FinAPI", title: "FinAPI Market Data", version: "0.5.0" },
+        serverInfo: { name: "FinAPI", title: "FinAPI Market Data", version: "0.5.2" },
         instructions: "Use get_quote for FX, crypto, or China A-share spot quotes and get_history for OHLCV bars. Authenticate with X-API-Key header (instant free key: POST https://finapi-site.pages.dev/v1/keys/free).",
       }
     }, 200, { "Cache-Control": "no-store" });
@@ -617,6 +614,11 @@ async function handleEdgeMcp(request, env) {
         ],
       }
     }, 200, { "Cache-Control": "no-store" });
+  }
+  // Tool discovery (initialize/ping/tools/list) is intentionally public above so directory health checks
+  // and MCP clients can inspect tool schemas without credentials; executing tools always requires a valid key.
+  if (!apiKey) {
+    return jsonResponse({ jsonrpc: "2.0", error: { code: -32001, message: "Missing X-API-Key header. Get an instant free key at https://finapi-site.pages.dev/v1/keys/free" }, id }, 401);
   }
   if (method === "tools/call") {
     const name = rpc.params?.name;
