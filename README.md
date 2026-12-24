@@ -56,6 +56,8 @@ with FinAPIClient("https://finapi-site.pages.dev", api_key="YOUR_API_KEY") as ap
     # print(api.redeem("FIN-XXXX-XXXX-XXXX"))
 ```
 
+> Tool discovery (`initialize` / `tools/list`) is open for directory health checks and client previews; `tools/call` and REST data endpoints require `X-API-Key`.
+
 ## Open-source MCP Server (`server/`)
 
 The production edge Worker behind our REST API and `/mcp` endpoint is open source under MIT in [`server/`](./server/README.md) — including D1 schema, KV order ledger, redeem-code billing, and self-hosting instructions.
@@ -83,7 +85,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## MCP Server (for Claude, Cursor, and AI Agents)
 
-FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.1, Streamable HTTP remote server). The default endpoint `https://finapi-site.pages.dev` works both globally and from mainland China; overseas clients can also use the direct Worker mirror `https://finapi-edge-gateway.ltgjjt.workers.dev`. You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
+FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.2, Streamable HTTP remote server). The default endpoint `https://finapi-site.pages.dev` works both globally and from mainland China; overseas clients can also use the direct Worker mirror `https://finapi-edge-gateway.ltgjjt.workers.dev`. You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
 
 - **Endpoint:** `https://finapi-site.pages.dev/mcp`
 - **Tools:** `get_quote(symbol)` and `get_history(symbol, interval, limit)`
