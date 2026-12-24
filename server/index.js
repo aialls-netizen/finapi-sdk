@@ -892,7 +892,7 @@ async function handleEdgeMcp(request, env) {
       result: {
         protocolVersion: (rpc.params && rpc.params.protocolVersion) || "2025-06-18",
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "FinAPI", title: "FinAPI Market Data", version: "0.5.3" },
+        serverInfo: { name: "FinAPI", title: "FinAPI Market Data", version: "0.5.4" },
         instructions: "Use get_quote for FX, crypto, or China A-share spot quotes and get_history for OHLCV bars. Authenticate with X-API-Key header (instant free key: POST https://finapi-site.pages.dev/v1/keys/free).",
       }
     }, 200, { "Cache-Control": "no-store" });
