@@ -1,27 +1,27 @@
 {
-  "generated_at_utc": "2026-12-29T19:57:55.213263+00:00",
+  "generated_at_utc": "2026-12-30T06:27:43.803868+00:00",
   "base_url": "https://finapi-edge-gateway.ltgjjt.workers.dev",
   "results": [
     {
       "endpoint": "/healthz",
       "ok": true,
-      "avg_ms": 73.1,
-      "min_ms": 55.9,
+      "avg_ms": 52.4,
+      "min_ms": 41.9,
       "runs_ms": [
-        98.0,
-        65.5,
-        55.9
+        72.0,
+        43.3,
+        41.9
       ]
     },
     {
       "endpoint": "/openapi.json",
       "ok": false,
-      "avg_ms": 70.4,
-      "min_ms": 56.2,
+      "avg_ms": 47.4,
+      "min_ms": 44.3,
       "runs_ms": [
-        67.5,
-        87.6,
-        56.2
+        44.3,
+        52.5,
+        45.4
       ]
     }
   ]

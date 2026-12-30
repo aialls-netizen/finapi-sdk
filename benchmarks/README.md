@@ -1,8 +1,8 @@
 # FinAPI Public Latency Benchmark
 
-Last probe (GitHub Actions runner): `2026-12-29T19:57:55.213263+00:00`
+Last probe (GitHub Actions runner): `2026-12-30T06:27:43.803868+00:00`
 
 | Endpoint | Reachable | Avg (ms) | Min (ms) |
 |---|---|---|---|
-| `/healthz` | Yes | 73.1 | 55.9 |
-| `/openapi.json` | No | 70.4 | 56.2 |
+| `/healthz` | Yes | 52.4 | 41.9 |
+| `/openapi.json` | No | 47.4 | 44.3 |
