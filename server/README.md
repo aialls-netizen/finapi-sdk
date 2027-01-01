@@ -1,5 +1,7 @@
 # FinAPI Edge MCP & Billing Server (MIT)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-aialls-netizen-finapi-sdk-9ba01efa/badge.svg)](https://www.tensorblock.co/mcp/servers/github-aialls-netizen-finapi-sdk-9ba01efa)
+
 This is the exact Cloudflare Worker code running FinAPI's production REST API and remote MCP server.
 
 ## What it does
