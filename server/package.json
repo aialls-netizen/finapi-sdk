@@ -1,0 +1,9 @@
+{
+  "name": "finapi-edge-server",
+  "private": true,
+  "type": "module",
+  "description": "Unit tests for the FinAPI edge Worker (no Cloudflare bindings required)",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -38,6 +38,10 @@ This is the exact Cloudflare Worker code running FinAPI's production REST API an
    ```
 5. Point your MCP client at `https://<your-worker>.workers.dev/mcp` with header `X-API-Key` (obtain a key via `POST https://<your-worker>.workers.dev/v1/keys/free`).
 
+## Offline unit tests
+
+Run `npm test` inside `server/` (Node.js 20+). The tests exercise the Worker `fetch` handler directly with in-memory mocks for routing, admin hard-blocks, MCP guest rules, order validation/deduplication, and origin-proxy header forwarding — no Cloudflare account or network access required.
+
 ## Security notes
 - API keys and redeem codes are stored as SHA-256 hashes; plaintext keys are shown once at creation.
 - Admin endpoints require `Authorization: Bearer <ORDER_ADMIN_TOKEN>` under `/internal/*` and return 401 otherwise.
