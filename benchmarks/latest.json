@@ -1,27 +1,38 @@
 {
-  "generated_at_utc": "2027-01-01T19:52:20.468854+00:00",
+  "generated_at_utc": "2027-01-01T19:55:14.666506+00:00",
   "base_url": "https://finapi-site.pages.dev",
   "results": [
     {
-      "endpoint": "/healthz",
-      "ok": false,
-      "avg_ms": 101.8,
-      "min_ms": 51.6,
+      "endpoint": "GET /openapi.json",
+      "ok": true,
+      "avg_ms": 83.0,
+      "min_ms": 60.9,
       "runs_ms": [
-        177.0,
-        76.9,
-        51.6
+        123.9,
+        64.1,
+        60.9
       ]
     },
     {
-      "endpoint": "/openapi.json",
+      "endpoint": "GET /docs",
       "ok": true,
-      "avg_ms": 69.4,
-      "min_ms": 60.4,
+      "avg_ms": 73.0,
+      "min_ms": 68.7,
       "runs_ms": [
-        60.4,
-        61.5,
-        86.3
+        72.3,
+        68.7,
+        77.9
+      ]
+    },
+    {
+      "endpoint": "POST /mcp (initialize)",
+      "ok": true,
+      "avg_ms": 101.7,
+      "min_ms": 75.8,
+      "runs_ms": [
+        75.8,
+        130.8,
+        98.5
       ]
     }
   ]

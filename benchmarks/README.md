@@ -1,8 +1,9 @@
 # FinAPI Public Latency Benchmark
 
-Last probe (GitHub Actions runner): `2027-01-01T19:52:20.468854+00:00`
+Last probe (GitHub Actions runner): `2027-01-01T19:55:14.666506+00:00`
 
-| Endpoint | Reachable | Avg (ms) | Min (ms) |
+| Check | Reachable | Avg (ms) | Min (ms) |
 |---|---|---|---|
-| `/healthz` | No | 101.8 | 51.6 |
-| `/openapi.json` | Yes | 69.4 | 60.4 |
+| `GET /openapi.json` | Yes | 83.0 | 60.9 |
+| `GET /docs` | Yes | 73.0 | 68.7 |
+| `POST /mcp (initialize)` | Yes | 101.7 | 75.8 |
