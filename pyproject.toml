@@ -25,6 +25,9 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
+[project.scripts]
+finapi = "finapi_sdk.cli:main"
+
 [project.urls]
 Homepage = "https://finapi-site.pages.dev/"
 Documentation = "https://finapi-site.pages.dev/docs"

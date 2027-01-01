@@ -85,6 +85,22 @@ The production edge Worker behind our REST API and `/mcp` endpoint is open sourc
 - **Try without a key first**: connect to `https://finapi-site.pages.dev/mcp` and ask your AI to call `get_quote` — guest access allows **12 spot quotes/day per IP (3 req/min), no signup**. Key unlocks `get_history` and 500 req/day.
 - **Markets & intervals**: FX (`EURUSD`, `GBPUSD`, `USDJPY` — ECB reference), Crypto (`BTCUSDT`, `ETHUSDT`, `SOLUSDT` — Coinbase/Kraken, candles `1m`/`5m`/`15m`/`1h`/`6h`/`1d`), China A-shares (`600519.SH`, `000001.SZ`, `300750.SZ` — any SH/SZ code with Chinese name, adjusted daily bars).
 
+## Command line
+
+After installation, set `FINAPI_API_KEY` in your environment and run any of these commands.
+
+```bash
+finapi quote EURUSD
+finapi history BTCUSDT --interval 1d --limit 10
+finapi usage
+```
+
+You can also run `python -m finapi_sdk.cli quote EURUSD`. The CLI writes JSON to
+standard output. Errors go to standard error and return a nonzero exit status.
+For a trusted self-hosted endpoint, set `FINAPI_BASE_URL` or pass
+`--base-url https://api.example.com` to override it for one request. The client
+sends your API key to the selected endpoint.
+
 ## Features
 
 - Minimal dependency footprint (`httpx` only)
