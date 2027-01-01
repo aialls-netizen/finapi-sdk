@@ -117,6 +117,35 @@ For a trusted self-hosted endpoint, set `FINAPI_BASE_URL` or pass
 `--base-url https://api.example.com` to override it for one request. The client
 sends your API key to the selected endpoint.
 
+## pandas DataFrames (optional)
+
+Install the optional extra, then convert a history response directly into a
+DataFrame indexed by UTC timestamps:
+
+```bash
+python -m pip install "finapi-client[pandas]"
+```
+
+```python
+from finapi_sdk import to_dataframe
+
+frame = to_dataframe(api.history("BTCUSDT", interval="1d", limit=100))
+print(frame.tail())
+```
+
+`pandas` is imported lazily, so normal SDK installations stay lightweight.
+If timestamps are absent, the DataFrame keeps a positional index.
+
+## Browser multi-asset dashboard
+
+Open [`examples/dashboard/index.html`](./examples/dashboard/index.html) directly
+in a modern browser (or serve it with `python -m http.server` from that folder).
+It shows EURUSD, BTCUSDT and SH600519 side by side using `lightweight-charts`,
+with symbol and interval selectors and the `X-Cached` header/data timestamp
+displayed prominently. Enter a custom API base URL and API key above the charts;
+the key stays in page memory only and is sent only in the `X-API-Key` header.
+Requests must be permitted by the endpoint's CORS policy.
+
 ## Features
 
 - Minimal dependency footprint (`httpx` only)
