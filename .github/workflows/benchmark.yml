@@ -25,26 +25,37 @@ jobs:
           import json, os, time, urllib.request, urllib.error
           from datetime import datetime, timezone
 
-          base = os.environ.get("FINAPI_BASE_URL", "").rstrip("/")
-          if not base:
-              print("Set repository variable FINAPI_BASE_URL to enable probing.")
-              raise SystemExit(0)
+          base = (os.environ.get("FINAPI_BASE_URL", "") or "https://finapi-site.pages.dev").rstrip("/")
 
-          targets = ["/healthz", "/openapi.json"]
+          # Probe the public endpoints real users hit (docs/OpenAPI and unauthenticated MCP discovery).
+          # /healthz is only served on the direct Worker domain, not on the Pages custom domain.
+          mcp_payload = json.dumps({
+              "jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18"},
+          }).encode()
+          targets = [
+              ("GET /openapi.json", "/openapi.json", None),
+              ("GET /docs", "/docs", None),
+              ("POST /mcp (initialize)", "/mcp", mcp_payload),
+          ]
           results = []
-          for t in targets:
+          for label, path, body in targets:
               times, ok = [], True
               for _ in range(3):
                   start = time.perf_counter()
+                  headers = {"User-Agent": "finapi-gh-benchmark/1.0"}
+                  if body is not None:
+                      headers["Content-Type"] = "application/json"
+                      headers["Accept"] = "application/json, text/event-stream"
                   try:
-                      req = urllib.request.Request(base + t, headers={"User-Agent": "finapi-gh-benchmark/1.0"})
+                      req = urllib.request.Request(base + path, data=body, headers=headers, method="POST" if body is not None else "GET")
                       with urllib.request.urlopen(req, timeout=15) as r:
                           r.read()
                           if r.status >= 400: ok = False
-                  except Exception as e:
+                  except Exception:
                       ok = False
                   times.append(round((time.perf_counter() - start) * 1000, 1))
-              results.append({"endpoint": t, "ok": ok, "avg_ms": round(sum(times)/len(times), 1), "min_ms": min(times), "runs_ms": times})
+              results.append({"endpoint": label, "ok": ok, "avg_ms": round(sum(times)/len(times), 1), "min_ms": min(times), "runs_ms": times})
 
           os.makedirs("benchmarks", exist_ok=True)
           ts = datetime.now(timezone.utc).isoformat()
@@ -53,10 +64,15 @@ jobs:
 
           with open("benchmarks/README.md", "w") as f:
               f.write(f"# FinAPI Public Latency Benchmark\n\nLast probe (GitHub Actions runner): `{ts}`\n\n")
-              f.write("| Endpoint | Reachable | Avg (ms) | Min (ms) |\n|---|---|---|---|\n")
+              f.write("| Check | Reachable | Avg (ms) | Min (ms) |\n|---|---|---|---|\n")
               for r in results:
                   f.write(f"| `{r['endpoint']}` | {'Yes' if r['ok'] else 'No'} | {r['avg_ms']} | {r['min_ms']} |\n")
           print(json.dumps(results, indent=2))
+
+          # Alert (fail the scheduled run) only when every public endpoint is unreachable,
+          # so partial flaps do not spam failure notifications but a full outage does.
+          if not any(r["ok"] for r in results):
+              raise SystemExit(1)
           PY
 
       - name: Commit benchmark report
