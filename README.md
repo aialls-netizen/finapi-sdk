@@ -167,3 +167,24 @@ claude mcp add --transport http finapi https://finapi-site.pages.dev/mcp --heade
 
 Get an API key instantly: run `curl -X POST https://finapi-site.pages.dev/v1/keys/free` or click **Get Instant Free API Key** on the [homepage](https://finapi-site.pages.dev/) (500 requests/day, no signup), or buy a one-time credits pack ($9 / $19 / $49) on the [pricing page](https://finapi-site.pages.dev/) and redeem it on the [Redeem page](https://finapi-site.pages.dev/redeem).
 
+
+## TypeScript / JavaScript SDK
+
+From `sdk-ts/`, run `npm install`, `npm run build` and `npm test`. The SDK uses
+native fetch (Node.js 18+ or a modern browser) with no runtime dependencies.
+
+```js
+// Run as an ES module from sdk-ts/ on Node.js.
+import { FinAPIClient } from "./dist/index.js";
+
+const api = new FinAPIClient({ apiKey: process.env.FINAPI_API_KEY });
+console.log(await api.quote("EURUSD"));
+console.log(await api.history("EURUSD", { interval: "1d", limit: 10 }));
+console.log(await api.usage());
+// To apply a code once, use await api.redeem(code).
+```
+
+Keep keys and redemption codes on the server. Browser bundles and network
+requests are visible to users. For browser access, use a trusted backend
+or keyless requests to an endpoint that permits your origin via CORS.
+Cross-origin requests with custom headers or JSON may require a preflight.
