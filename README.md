@@ -31,6 +31,22 @@ print("new balance:", res["credits_balance"])
 ```
 
 
+## Multi-market watchlist
+
+From a checkout, install the SDK with `python -m pip install -e .` and set
+`FINAPI_API_KEY` to the key from the quickstart. Run the
+[watchlist example](examples/watchlist.py) from the repository root.
+
+```bash
+python examples/watchlist.py
+```
+
+The table shows the price and currency for EURUSD, BTCUSDT and SH600519.
+Each run requests one quote per symbol. For a trusted self-hosted server,
+set `FINAPI_BASE_URL` to its URL. The script sends your key there.
+A failed quote is reported on standard error and the script exits with
+a nonzero status if the watchlist is incomplete.
+
 ## Quickstart (30 seconds)
 
 ```bash
