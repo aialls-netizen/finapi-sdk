@@ -15,5 +15,5 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test"
   },
-  "devDependencies": { "typescript": "^5.9.3" }
+  "devDependencies": { "typescript": "^7.1.2" }
 }
