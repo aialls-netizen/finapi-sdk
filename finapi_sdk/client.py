@@ -19,6 +19,28 @@ DEFAULT_BASE_URL = "https://finapi-site.pages.dev"
 # Overseas direct Worker mirror: https://finapi-edge-gateway.ltgjjt.workers.dev
 
 
+def _retry_delay(resp: httpx.Response, attempt: int, max_retries: int) -> Optional[float]:
+    if resp.status_code not in (429, 502, 503, 504) or attempt >= max_retries:
+        return None
+    retry_after = resp.headers.get("Retry-After")
+    if retry_after and retry_after.isdigit():
+        return float(retry_after)
+    return min(0.5 * (2 ** attempt), 5.0)
+
+
+def _parse_response(resp: httpx.Response) -> Any:
+    try:
+        data = resp.json()
+    except ValueError:
+        raise FinAPIError(f"Non-JSON response (HTTP {resp.status_code})", status_code=resp.status_code)
+
+    if resp.status_code >= 400:
+        msg = data.get("message") if isinstance(data, dict) else str(data)
+        code = data.get("error") if isinstance(data, dict) else None
+        raise FinAPIError(msg or f"HTTP {resp.status_code}", status_code=resp.status_code, code=code)
+    return data
+
+
 class FinAPIClient:
     """Synchronous client for FinAPI with automatic retries on 429/5xx.
 
@@ -57,24 +79,11 @@ class FinAPIClient:
         attempt = 0
         while True:
             resp = self._client.request(method, path, **kwargs)
-            if resp.status_code in (429, 502, 503, 504) and attempt < self.max_retries:
-                retry_after = resp.headers.get("Retry-After")
-                delay = float(retry_after) if retry_after and retry_after.isdigit() else min(0.5 * (2 ** attempt), 5.0)
-                time.sleep(delay)
-                attempt += 1
-                continue
-            break
-
-        try:
-            data = resp.json()
-        except ValueError:
-            raise FinAPIError(f"Non-JSON response (HTTP {resp.status_code})", status_code=resp.status_code)
-
-        if resp.status_code >= 400:
-            msg = data.get("message") if isinstance(data, dict) else str(data)
-            code = data.get("error") if isinstance(data, dict) else None
-            raise FinAPIError(msg or f"HTTP {resp.status_code}", status_code=resp.status_code, code=code)
-        return data
+            delay = _retry_delay(resp, attempt, self.max_retries)
+            if delay is None:
+                return _parse_response(resp)
+            time.sleep(delay)
+            attempt += 1
 
     def quote(self, symbol: str, market: Optional[str] = None) -> dict[str, Any]:
         params: dict[str, Any] = {"symbol": symbol}

@@ -74,6 +74,20 @@ with FinAPIClient("https://finapi-site.pages.dev", api_key="YOUR_API_KEY") as ap
 
 > Tool discovery (`initialize` / `tools/list`) is open. Without a key, `tools/call` (`get_quote` only) allows a guest trial of 12 spot quotes/day per IP (3 req/min); `get_history`, higher quotas and REST endpoints require `X-API-Key`.
 
+## Async Python client
+
+Use one client for multiple requests inside an async function. The context manager closes
+the HTTP connection pool on exit, including when a request fails.
+
+```python
+import os
+from finapi_sdk import AsyncFinAPIClient
+
+async def get_prices():
+    async with AsyncFinAPIClient(api_key=os.environ["FINAPI_API_KEY"]) as api:
+        return await api.history("EURUSD", interval="1d", limit=10)
+```
+
 ## Open-source MCP Server (`server/`)
 
 The production edge Worker behind our REST API and `/mcp` endpoint is open source under MIT in [`server/`](./server/README.md) — including D1 schema, KV order ledger, redeem-code billing, and self-hosting instructions.
