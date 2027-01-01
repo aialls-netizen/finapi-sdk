@@ -25,6 +25,9 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
+[project.scripts]
+finapi = "finapi_sdk.cli:main"
+
 [project.urls]
 Homepage = "https://finapi-site.pages.dev/"
 Documentation = "https://finapi-site.pages.dev/docs"
@@ -34,6 +37,7 @@ Changelog = "https://github.com/aialls-netizen/finapi-sdk/blob/main/CHANGELOG.md
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+pandas = ["pandas>=1.5"]
 
 [tool.setuptools.packages.find]
 include = ["finapi_sdk*"]
