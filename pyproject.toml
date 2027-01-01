@@ -37,6 +37,7 @@ Changelog = "https://github.com/aialls-netizen/finapi-sdk/blob/main/CHANGELOG.md
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+pandas = ["pandas>=1.5"]
 
 [tool.setuptools.packages.find]
 include = ["finapi_sdk*"]
