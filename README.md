@@ -1,5 +1,7 @@
 # finapi-client
 
+[![CI](https://github.com/aialls-netizen/finapi-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/aialls-netizen/finapi-sdk/actions/workflows/ci.yml)
+
 Official Python client for **FinAPI** — unified foreign exchange, cryptocurrency, and China A-share market data behind one clean REST API.
 
 ## Quickstart (live production — real data now)
