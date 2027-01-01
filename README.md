@@ -161,7 +161,9 @@ We maintain a list of [`good first issue`](../../issues?q=label%3A%22good+first+
 - **M-sized task (new language SDK, adapter, test suite, 4–8h):** merged PR earns **90 days of Pro-equivalent API credits**.
 - **Bring-a-customer referral:** email us for a simple affiliate code — earn **15–20% of net collected revenue** for 12 months (paid monthly, minimum $50 threshold).
 
-Open a PR that passes CI and reference the issue number. Include your GitHub username in your PR so we can issue your credits key after review. API credits are non-transferable and one account per person applies.
+Open a PR that passes CI and reference the issue number. Include your GitHub username in your PR so we can issue your reward after review.
+
+Rewards are delivered as one-time redeem codes (`FIN-...`) that you apply privately to your own free API key with `api.redeem(code)`. Codes are never posted in public PR or issue comments — after merging, we will confirm a contact email with you in the PR thread. Never post your API key in an issue or PR. API credits are non-transferable and one account per person applies.
 
 ## License
 
@@ -169,7 +171,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## MCP Server (for Claude, Cursor, and AI Agents)
 
-FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.3, Streamable HTTP remote server). The default endpoint `https://finapi-site.pages.dev` works both globally and from mainland China; overseas clients can also use the direct Worker mirror `https://finapi-edge-gateway.ltgjjt.workers.dev`. You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
+FinAPI is published on the **Official MCP Registry** as `io.github.aialls-netizen/finapi` (v0.5.4, Streamable HTTP remote server). The default endpoint `https://finapi-site.pages.dev` works both globally and from mainland China; overseas clients can also use the direct Worker mirror `https://finapi-edge-gateway.ltgjjt.workers.dev`. You do not need to run any local process — connect directly to the hosted endpoint with your `X-API-Key`.
 
 - **Endpoint:** `https://finapi-site.pages.dev/mcp`
 - **Tools:** `get_quote(symbol)` and `get_history(symbol, interval, limit)`
