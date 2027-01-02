@@ -176,22 +176,35 @@ async function getFreeDailyUsed(db, keyHash) {
   return r ? Number(r.req_count) : 0;
 }
 
-async function addFreeDailyUsage(db, keyHash, delta) {
+// Atomic check-and-increment: concurrent requests cannot push req_count past limit.
+async function consumeDailyQuota(db, keyHash, weight, limit) {
+  const res = await db.prepare(
+    "INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, ?) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = req_count + excluded.req_count WHERE req_count + excluded.req_count <= ?"
+  ).bind(keyHash, todayUtc(), weight, limit).run();
+  return (res.meta && res.meta.changes) === 1;
+}
+
+async function refundDailyQuota(db, keyHash, weight) {
   await db.prepare(
-    "INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, ?) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = req_count + excluded.req_count"
-  ).bind(keyHash, todayUtc(), delta).run();
+    "INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, 0) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = MAX(0, req_count - ?)"
+  ).bind(keyHash, todayUtc(), weight).run();
 }
 
 async function handleFreeKeyIssue(request, env) {
   if (!env.DB) return jsonResponse({ error: "billing_unavailable" }, 503);
   const ip = request.headers.get("CF-Connecting-IP") || "0.0.0.0";
   const ipKey = "ipfree:" + (await sha256Hex(ip)).slice(0, 32);
-  const used = await getFreeDailyUsed(env.DB, ipKey);
-  if (used >= 3) {
+  const allowed = await consumeDailyQuota(env.DB, ipKey, 1, 3);
+  if (!allowed) {
     return jsonResponse({ error: "free_key_ip_limit", message: "Maximum 3 self-service free keys per IP per day. Email 16666181244@163.com for assistance." }, 429);
   }
-  await addFreeDailyUsage(env.DB, ipKey, 1);
-  const k = await insertApiKey(env.DB, { note: "self-serve free key" });
+  let k;
+  try {
+    k = await insertApiKey(env.DB, { note: "self-serve free key" });
+  } catch (_) {
+    await refundDailyQuota(env.DB, ipKey, 1).catch(() => {});
+    return jsonResponse({ error: "key_issue_failed", message: "Could not create a free key right now. Please retry in a moment." }, 500);
+  }
   return jsonResponse({
     api_key: k.api_key,
     tier: "free",
@@ -217,11 +230,7 @@ const GUEST_QUOTE_DAILY_LIMIT = 12;
 const GUEST_QUOTE_RPM = 3;
 
 async function checkGuestDailyQuota(db, guestHash, limit) {
-  const day = new Date().toISOString().slice(0, 10);
-  const res = await db.prepare(
-    "INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, 1) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = req_count + 1 WHERE req_count < ?"
-  ).bind(guestHash, day, limit).run();
-  return (res.meta && res.meta.changes) === 1;
+  return consumeDailyQuota(db, guestHash, 1, limit);
 }
 
 async function handleGuestMcpCall(request, rpc, env) {
@@ -282,24 +291,37 @@ async function authorizeAndBill(env, request, url, weight = 1) {
   }
 
   let tier = isPaidActive ? "paid" : "free";
+  let billedFrom = null;
   if (weight > 0) {
-    let billed = false;
     if (isPaidActive) {
       const res = await env.DB.prepare("UPDATE api_keys SET credits_balance = credits_balance - ? WHERE key_hash = ? AND credits_balance >= ? AND credits_expire_at > ?")
         .bind(weight, keyHash, weight, now).run();
-      if ((res.meta && res.meta.changes) === 1) { billed = true; tier = "paid"; }
+      if ((res.meta && res.meta.changes) === 1) { billedFrom = "paid"; tier = "paid"; }
     }
-    if (!billed) {
-      const used = await getFreeDailyUsed(env.DB, keyHash);
-      if (used + weight <= FREE_DAILY_LIMIT) {
-        await addFreeDailyUsage(env.DB, keyHash, weight);
+    if (!billedFrom) {
+      const ok = await consumeDailyQuota(env.DB, keyHash, weight, FREE_DAILY_LIMIT);
+      if (ok) {
+        billedFrom = "free";
         tier = "free";
       } else {
         return { errorResponse: jsonResponse({ error: "insufficient_credits", message: "Daily free quota (500) or credits balance exhausted. Redeem a credits pack at https://finapi-site.pages.dev/redeem" }, 402) };
       }
     }
   }
-  return { ok: true, keyHash, row, tier };
+  return { ok: true, keyHash, row, tier, billedWeight: weight, billedFrom };
+}
+
+// Compensate a charge when no market data could be delivered to the caller.
+async function refundBilling(env, auth) {
+  if (!auth || !auth.billedWeight || !auth.billedFrom) return;
+  try {
+    if (auth.billedFrom === "paid") {
+      await env.DB.prepare("UPDATE api_keys SET credits_balance = credits_balance + ? WHERE key_hash = ?")
+        .bind(auth.billedWeight, auth.keyHash).run();
+    } else {
+      await refundDailyQuota(env.DB, auth.keyHash, auth.billedWeight);
+    }
+  } catch (_) { /* never mask the original upstream error if the compensating write fails */ }
 }
 
 async function handleEdgeBillingMe(request, url, env) {
@@ -879,7 +901,8 @@ async function handleEdgeMarketGet(request, url, env, ctx) {
       h.set("X-FinAPI-Stale", "true");
       return new Response(hit.body, { status: 200, headers: h });
     }
-    return jsonResponse({ error: "upstream_unavailable", message: "Market data feed temporarily unreachable. Retry shortly." }, 503, { "Retry-After": "20" });
+    await refundBilling(env, auth);
+    return jsonResponse({ error: "upstream_unavailable", message: "Market data feed temporarily unreachable. Retry shortly (no credits charged)." }, 503, { "Retry-After": "20" });
   }
 }
 
@@ -932,14 +955,25 @@ async function handleEdgeMcp(request, env) {
     return handleGuestMcpCall(request, rpc, env);
   }
   if (method === "tools/call") {
-    const name = rpc.params?.name;
-    const args = rpc.params?.arguments || {};
+    const name = rpc?.params?.name;
+    const args = (rpc?.params?.arguments && typeof rpc.params.arguments === "object") ? rpc.params.arguments : {};
+    const toolError = (text) => jsonResponse({
+      jsonrpc: "2.0", id,
+      result: { content: [{ type: "text", text }], isError: true },
+    }, 200, { "Cache-Control": "no-store" });
+    // Reject bad tool calls before billing so callers never pay for malformed requests.
+    if (name !== "get_quote" && name !== "get_history") {
+      return toolError("Unknown tool: " + String(name || "(missing)") + ". Use get_quote or get_history (no credits charged).");
+    }
+    if (typeof args.symbol !== "string" || !args.symbol.trim()) {
+      return toolError("Missing symbol string (e.g. EURUSD, BTCUSDT, 600519.SH). No credits charged.");
+    }
     const weight = name === "get_history" ? 3 : 1;
     const fakeReq = new Request(request.url, { headers: { "X-API-Key": apiKey } });
     const auth = await authorizeAndBill(env, fakeReq, new URL(request.url), weight);
     if (auth.errorResponse) {
       const msg = await auth.errorResponse.text();
-      return jsonResponse({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "Billing/auth error: " + msg }], isError: true } }, 200, { "Cache-Control": "no-store" });
+      return toolError("Billing/auth error: " + msg);
     }
     try {
       const data = name === "get_history"
@@ -950,7 +984,8 @@ async function handleEdgeMcp(request, env) {
         result: { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false },
       }, 200, { "Cache-Control": "no-store" });
     } catch (e) {
-      return jsonResponse({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "Data fetch error: " + String(e.message || e) }], isError: true } }, 200, { "Cache-Control": "no-store" });
+      await refundBilling(env, auth);
+      return toolError("Data fetch error: " + String(e.message || e) + " (no credits charged)");
     }
   }
   return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } }, 200);
