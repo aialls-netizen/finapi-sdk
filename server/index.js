@@ -476,6 +476,10 @@ async function ensureBtcTable(env) {
     )`
   ).run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_btc_orders_created ON btc_orders(created_at)").run();
+  // Primary key on txid guarantees a Bitcoin transaction can only ever fulfill one order.
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS btc_tx_claims (txid TEXT PRIMARY KEY, order_id TEXT NOT NULL, created_at INTEGER NOT NULL)"
+  ).run();
 }
 
 function randomIntRange(min, maxInclusive) {
@@ -582,17 +586,41 @@ async function fulfillBtcOrder(env, row, paidSats, txids) {
   const code = generatePlainCode();
   const ch = await sha256Hex(code);
   const now = nowSec();
-  await env.DB.prepare("INSERT INTO redeem_codes (code_hash, code_prefix, pack, credits, days, order_ref, created_at, code_plain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(ch, code.slice(0, 7), row.pack, spec.credits, spec.days, "BTC-" + row.order_id, now, code).run();
-  const upd = await env.DB.prepare("UPDATE btc_orders SET status = 'paid', txid = ?, paid_sats = ?, code_plain = ?, paid_at = ? WHERE order_id = ? AND status != 'paid'")
-    .bind(txids.join(","), paidSats, code, now, row.order_id).run();
-  if (!upd.meta || upd.meta.changes !== 1) {
-    // Another concurrent poll won fulfillment — discard our unused duplicate code and return the winner's code.
-    await env.DB.prepare("DELETE FROM redeem_codes WHERE code_hash = ? AND used_by IS NULL").bind(ch).run();
-    const cur = await env.DB.prepare("SELECT code_plain, txid, paid_sats FROM btc_orders WHERE order_id = ?").bind(row.order_id).first();
-    return { code: cur.code_plain, txid: cur.txid, paidSats: Number(cur.paid_sats || paidSats) };
+  const txList = [...new Set(txids)];
+
+  // One atomic D1 batch: claim order -> claim each txid (PK) -> mint code.
+  // changes() chains the guard, and a PK conflict on btc_tx_claims rolls back the whole batch.
+  const stmts = [
+    env.DB.prepare("UPDATE btc_orders SET status = 'paid', txid = ?, paid_sats = ?, code_plain = ?, paid_at = ? WHERE order_id = ? AND status != 'paid'")
+      .bind(txList.join(","), paidSats, code, now, row.order_id),
+  ];
+  for (const t of txList) {
+    stmts.push(env.DB.prepare("INSERT INTO btc_tx_claims (txid, order_id, created_at) SELECT ?, ?, ? WHERE changes() = 1")
+      .bind(t, row.order_id, now));
   }
-  return { code, txid: txids.join(","), paidSats };
+  stmts.push(env.DB.prepare("INSERT INTO redeem_codes (code_hash, code_prefix, pack, credits, days, order_ref, created_at, code_plain) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1")
+    .bind(ch, code.slice(0, 7), row.pack, spec.credits, spec.days, "BTC-" + row.order_id, now, code));
+
+  try {
+    const results = await env.DB.batch(stmts);
+    if (results[0]?.meta?.changes === 1) {
+      return { ok: true, code, txid: txList.join(","), paidSats };
+    }
+    // Another concurrent poll already fulfilled this same order — return its code.
+    const cur = await env.DB.prepare("SELECT * FROM btc_orders WHERE order_id = ?").bind(row.order_id).first();
+    if (cur && cur.status === "paid" && cur.code_plain) {
+      return { ok: true, code: cur.code_plain, txid: cur.txid, paidSats: Number(cur.paid_sats || paidSats) };
+    }
+    return { ok: false, reason: "not_completed" };
+  } catch (_) {
+    // Either a transient D1 error (whole batch rolled back, code not orphaned) or a txid already
+    // claimed by a different order. Check whether this order still completed.
+    const cur = await env.DB.prepare("SELECT * FROM btc_orders WHERE order_id = ?").bind(row.order_id).first().catch(() => null);
+    if (cur && cur.status === "paid" && cur.code_plain) {
+      return { ok: true, code: cur.code_plain, txid: cur.txid, paidSats: Number(cur.paid_sats || paidSats) };
+    }
+    return { ok: false, reason: "claim_conflict" };
+  }
 }
 
 async function handleBtcOrderStatus(env, orderId) {
@@ -641,8 +669,18 @@ async function handleBtcOrderStatus(env, orderId) {
   const usedRows = (await env.DB.prepare("SELECT order_id, txid FROM btc_orders WHERE txid IS NOT NULL AND order_id != ?").bind(orderId).all()).results || [];
   const usedTx = new Set();
   for (const r of usedRows) for (const t of String(r.txid || "").split(",")) if (t) usedTx.add(t);
+  for (const c of (await env.DB.prepare("SELECT txid FROM btc_tx_claims WHERE order_id != ?").bind(orderId).all()).results || []) {
+    if (c.txid) usedTx.add(c.txid);
+  }
 
-  let confirmedSats = 0, mempoolSats = 0, maxBlockHeight = 0;
+  // Fingerprints of other still-open orders so their exact payments are never absorbed as our partial top-up.
+  const openOrders = (await env.DB.prepare("SELECT order_id, expected_sats FROM btc_orders WHERE status != 'paid' AND created_at > ?")
+    .bind(now - BTC_ORDER_WINDOW_SEC).all()).results || [];
+  const otherFingerprints = new Set();
+  for (const o of openOrders) if (o.order_id !== orderId) otherFingerprints.add(Number(o.expected_sats));
+
+  const expectedSats = Number(row.expected_sats);
+  let confirmedSats = 0, mempoolSats = 0;
   const matchedTxids = [];
   const allTxs = [
     ...activity.confirmedTxs.map((t) => ({ t, confirmed: true })),
@@ -655,15 +693,17 @@ async function handleBtcOrderStatus(env, orderId) {
     const bTime = Number(t.status?.block_time || 0);
     if (confirmed && bTime && bTime < Number(row.created_at) - 180) continue;
 
-    // Qualify exact-satoshi fingerprint (or slight overpay up to 0.001 BTC), plus confirmed post-order partial top-ups.
-    const hasExactOut = (t.vout || []).some((o) => o && o.scriptpubkey_address === base.address
-      && Number(o.value) >= Number(row.expected_sats) && Number(o.value) <= Number(row.expected_sats) + 100000);
-    const isPostOrderTopUp = confirmed && bTime >= Number(row.created_at) && outSats <= Number(row.expected_sats);
+    // Exact satoshi fingerprint only (a fixed +100,000 sats tolerance dwarfs small packs and
+    // lets a larger pack's payment hijack a smaller order). Partial top-ups must be strictly
+    // smaller than expected and must not collide with another open order's exact fingerprint.
+    const outsToAddr = (t.vout || []).filter((o) => o && o.scriptpubkey_address === base.address).map((o) => Number(o.value));
+    const hasExactOut = outsToAddr.includes(expectedSats) || outSats === expectedSats;
+    const isPostOrderTopUp = confirmed && bTime >= Number(row.created_at) && outSats < expectedSats
+      && !otherFingerprints.has(outSats) && !outsToAddr.some((v) => otherFingerprints.has(v));
     if (!hasExactOut && !isPostOrderTopUp) continue;
 
     if (confirmed) {
       confirmedSats += outSats;
-      maxBlockHeight = Math.max(maxBlockHeight, Number(t.status?.block_height || 0));
     } else {
       mempoolSats += outSats;
     }
@@ -671,9 +711,13 @@ async function handleBtcOrderStatus(env, orderId) {
   }
 
   const totalSats = confirmedSats + mempoolSats;
-  if (confirmedSats >= Number(row.expected_sats)) {
+  if (confirmedSats >= expectedSats) {
     const res = await fulfillBtcOrder(env, row, confirmedSats, matchedTxids);
-    return jsonResponse(paidPayload(res.code, res.txid, res.paidSats), 200, { "Cache-Control": "no-store" });
+    if (res.ok) return jsonResponse(paidPayload(res.code, res.txid, res.paidSats), 200, { "Cache-Control": "no-store" });
+    return jsonResponse({
+      ...base, status: "pending", paid_sats: 0,
+      message: "Matching transaction is already linked to another order or temporarily locked. If you sent this payment, please contact support with your txid.",
+    }, 200, { "Cache-Control": "no-store" });
   }
 
   if (totalSats >= Number(row.expected_sats)) {

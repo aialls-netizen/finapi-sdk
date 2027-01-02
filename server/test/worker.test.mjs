@@ -208,12 +208,14 @@ test("origin-proxy mode requires an API key and strips api_key query param on up
 
 // ---------- Atomic redeem billing tests (stateful in-memory D1 simulator) ----------
 
-function memoryD1({ keys = [], codes = [] } = {}) {
+function memoryD1({ keys = [], codes = [], btcOrders = [] } = {}) {
   const initial = {
     apiKeys: new Map(keys.map((k) => [k.key_hash, { key_hash: k.key_hash, status: 1, credits_balance: 0, credits_expire_at: 0, note: "", ...k }])),
     redeemCodes: new Map(codes.map((c) => [c.code_hash, { used_by: null, used_at: null, ...c }])),
     dailyUsage: new Map(),
     rateMinute: new Map(),
+    btcOrders: new Map(btcOrders.map((o) => [o.order_id, { status: "pending", txid: null, paid_sats: 0, code_plain: null, ...o }])),
+    btcTxClaims: new Map(),
   };
   let state = structuredClone(initial);
   let lastChanges = 0;
@@ -222,6 +224,68 @@ function memoryD1({ keys = [], codes = [] } = {}) {
   const dailyKey = (kh, day) => kh + "|" + day;
 
   function apply(st, sql, args) {
+    if (sql.startsWith("CREATE TABLE") || sql.startsWith("CREATE INDEX")) {
+      return { rows: [], changes: 0 };
+    }
+    if (sql.startsWith("INSERT INTO btc_tx_claims (txid, order_id, created_at) SELECT ?, ?, ? WHERE changes() = 1")) {
+      if (lastChanges !== 1) { lastChanges = 0; return { rows: [], changes: 0 }; }
+      if (st.btcTxClaims.has(args[0])) {
+        throw new Error("UNIQUE constraint failed: btc_tx_claims.txid");
+      }
+      st.btcTxClaims.set(args[0], { txid: args[0], order_id: args[1], created_at: args[2] });
+      lastChanges = 1;
+      return { rows: [], changes: 1 };
+    }
+    if (sql.startsWith("SELECT txid FROM btc_tx_claims WHERE order_id != ?")) {
+      return { rows: [...st.btcTxClaims.values()].filter((c) => c.order_id !== args[0]).map((c) => ({ txid: c.txid })) };
+    }
+    if (sql === "UPDATE btc_orders SET status = 'paid', txid = ?, paid_sats = ?, code_plain = ?, paid_at = ? WHERE order_id = ? AND status != 'paid'") {
+      const row = st.btcOrders.get(args[4]);
+      if (row && row.status !== "paid") {
+        Object.assign(row, { status: "paid", txid: args[0], paid_sats: args[1], code_plain: args[2], paid_at: args[3] });
+        lastChanges = 1;
+        return { rows: [], changes: 1 };
+      }
+      lastChanges = 0;
+      return { rows: [], changes: 0 };
+    }
+    if (sql === "UPDATE btc_orders SET status = 'seen', paid_sats = ? WHERE order_id = ? AND status = 'pending'") {
+      const row = st.btcOrders.get(args[1]);
+      if (row && row.status === "pending") { row.status = "seen"; row.paid_sats = args[0]; lastChanges = 1; return { rows: [], changes: 1 }; }
+      lastChanges = 0;
+      return { rows: [], changes: 0 };
+    }
+    if (sql === "SELECT * FROM btc_orders WHERE order_id = ?" || sql === "SELECT code_plain, txid, paid_sats FROM btc_orders WHERE order_id = ?") {
+      const row = st.btcOrders.get(args[0]);
+      return { rows: row ? [{ ...row }] : [] };
+    }
+    if (sql === "SELECT order_id, txid FROM btc_orders WHERE txid IS NOT NULL AND order_id != ?") {
+      return { rows: [...st.btcOrders.values()].filter((o) => o.txid != null && o.order_id !== args[0]).map((o) => ({ order_id: o.order_id, txid: o.txid })) };
+    }
+    if (sql === "SELECT order_id, expected_sats FROM btc_orders WHERE status != 'paid' AND created_at > ?") {
+      return { rows: [...st.btcOrders.values()].filter((o) => o.status !== "paid" && o.created_at > args[0]).map((o) => ({ order_id: o.order_id, expected_sats: o.expected_sats })) };
+    }
+    if (sql === "INSERT INTO btc_orders (order_id, pack, expected_sats, btc_usd_rate, status, ip_hash, created_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)") {
+      st.btcOrders.set(args[0], { order_id: args[0], pack: args[1], expected_sats: args[2], btc_usd_rate: args[3], status: "pending", ip_hash: args[4], created_at: args[5], txid: null, paid_sats: 0, code_plain: null });
+      lastChanges = 1;
+      return { rows: [], changes: 1 };
+    }
+    if (sql === "SELECT COUNT(*) AS n FROM btc_orders WHERE ip_hash = ? AND created_at > ?") {
+      const n = [...st.btcOrders.values()].filter((o) => o.ip_hash === args[0] && o.created_at > args[1]).length;
+      return { rows: [{ n }], changes: 0 };
+    }
+    if (sql.startsWith("INSERT INTO redeem_codes (code_hash, code_prefix, pack, credits, days, order_ref, created_at, code_plain)")) {
+      const allowed = sql.includes("WHERE changes() = 1") ? lastChanges === 1 : true;
+      if (allowed) {
+        if (st.redeemCodes.has(args[0])) throw new Error("UNIQUE constraint failed: redeem_codes.code_hash");
+        const vals = sql.includes("SELECT") ? args : args;
+        st.redeemCodes.set(vals[0], { code_hash: vals[0], code_prefix: vals[1], pack: vals[2], credits: vals[3], days: vals[4], order_ref: vals[5], created_at: vals[6], code_plain: vals[7], used_by: null, used_at: null });
+        lastChanges = 1;
+        return { rows: [], changes: 1 };
+      }
+      lastChanges = 0;
+      return { rows: [], changes: 0 };
+    }
     if (sql.startsWith("SELECT * FROM redeem_codes WHERE code_hash = ?")) {
       return { rows: st.redeemCodes.has(args[0]) ? [{ ...st.redeemCodes.get(args[0]) }] : [] };
     }
@@ -328,6 +392,12 @@ function memoryD1({ keys = [], codes = [] } = {}) {
       lastChanges = 1;
       return { rows: [], changes: 1 };
     }
+    if (sql === "DELETE FROM redeem_codes WHERE code_hash = ? AND used_by IS NULL") {
+      const r = st.redeemCodes.get(args[0]);
+      if (r && r.used_by == null) { st.redeemCodes.delete(args[0]); lastChanges = 1; return { rows: [], changes: 1 }; }
+      lastChanges = 0;
+      return { rows: [], changes: 0 };
+    }
     throw new Error("Unhandled SQL in fake D1: " + sql);
   }
 
@@ -341,38 +411,43 @@ function memoryD1({ keys = [], codes = [] } = {}) {
   const db = {
     keys: () => state.apiKeys,
     codes: () => state.redeemCodes,
+    btcOrders: () => state.btcOrders,
+    btcClaims: () => state.btcTxClaims,
     dailyUsed: (kh) => state.dailyUsage.get(dailyKey(kh, new Date().toISOString().slice(0, 10))) || 0,
     seedDaily: (kh, count) => { state.dailyUsage.set(dailyKey(kh, new Date().toISOString().slice(0, 10)), count); },
     hooks,
     prepare(sql) {
-      return {
-        bind(...args) {
-          return {
-            sql,
-            args,
-            async run() { return { meta: { changes: runOne({ sql, args }, state).changes || 0 } }; },
-            async first() {
-              if (hooks.beforeKeyRead && sql.startsWith("SELECT * FROM api_keys")) await hooks.beforeKeyRead();
-              if (hooks.beforeDailyRead && sql.startsWith("SELECT req_count FROM daily_usage")) await hooks.beforeDailyRead();
-              return runOne({ sql, args }, state).rows[0] || null;
-            },
-            async all() { return { results: runOne({ sql, args }, state).rows }; },
-          };
+      const exec = (args) => ({
+        sql,
+        args,
+        async run() { return { meta: { changes: runOne({ sql, args }, state).changes || 0 } }; },
+        async first() {
+          if (hooks.beforeKeyRead && sql.startsWith("SELECT * FROM api_keys")) await hooks.beforeKeyRead();
+          if (hooks.beforeDailyRead && sql.startsWith("SELECT req_count FROM daily_usage")) await hooks.beforeDailyRead();
+          return runOne({ sql, args }, state).rows[0] || null;
         },
-      };
+        async all() { return { results: runOne({ sql, args }, state).rows }; },
+      });
+      return { ...exec([]), bind(...args) { return exec(args); } };
     },
     async batch(stmts) {
       // D1 serializes write batches and executes each batch atomically.
       const job = queue.then(async () => {
         if (hooks.beforeBatch) await hooks.beforeBatch();
         const draft = structuredClone(state);
-        const results = [];
-        for (const stmt of stmts) {
-          const r = runOne(stmt, draft);
-          results.push({ results: r.rows, meta: { changes: r.changes || 0 } });
+        const prevChanges = lastChanges;
+        try {
+          const results = [];
+          for (const stmt of stmts) {
+            const r = runOne(stmt, draft);
+            results.push({ results: r.rows, meta: { changes: r.changes || 0 } });
+          }
+          state = draft;
+          return results;
+        } catch (err) {
+          lastChanges = prevChanges; // roll back session changes() alongside state
+          throw err;
         }
-        state = draft;
-        return results;
       });
       queue = job.then(() => undefined, () => undefined);
       return job;
@@ -691,4 +766,104 @@ test("MCP tools/call get_history refunds 3 credits when upstream fetch fails", a
   assert.equal(body.result.isError, true);
   assert.match(body.result.content[0].text, /no credits charged/);
   assert.equal(db.keys().get(kh).credits_balance, 50);
+});
+
+// ---------- BTC payment matching and atomic fulfillment tests ----------
+
+const BTC_ADDR = "1TestReceiveAddressXYZ";
+function btcEnv(db) { return { DB: db, EDGE_NATIVE: "true", BTC_RECEIVING_ADDRESS: BTC_ADDR }; }
+function btcTx(txid, sats, blockTime) {
+  return {
+    txid,
+    status: { confirmed: true, block_time: blockTime, block_height: 930000 },
+    vout: [{ scriptpubkey_address: BTC_ADDR, value: sats }],
+  };
+}
+function mockBtcChain(t, confirmedTxs, mempoolTxs = []) {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = String(url);
+    if (u.endsWith("/txs/mempool")) return new Response(JSON.stringify(mempoolTxs), { status: 200 });
+    if (u.endsWith("/blocks/tip/height")) return new Response("930000", { status: 200 });
+    if (u.includes("/address/") && u.endsWith("/txs")) return new Response(JSON.stringify(confirmedTxs), { status: 200 });
+    throw new Error("unexpected fetch: " + u);
+  });
+}
+
+test("BTC larger-pack payment cannot hijack a smaller order; exact sats then redeem end-to-end", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = "btc_" + "1".repeat(24);
+  const txs = [btcTx("t_big_21500", 21500, now - 20)];
+  mockBtcChain(t, txs);
+  const db = memoryD1({ btcOrders: [{ order_id: id, pack: "starter_9", expected_sats: 10050, btc_usd_rate: 90000, created_at: now - 60 }] });
+  const env = btcEnv(db);
+
+  const hijack = await (await worker.fetch(req(`/v1/btc/orders/${id}`), env, CTX)).json();
+  assert.equal(hijack.status, "pending", "a 21,500 sats payment must not satisfy a 10,050 sats order");
+  assert.equal(hijack.code, undefined);
+
+  txs.push(btcTx("t_exact_10050", 10050, now - 5));
+  const paid = await (await worker.fetch(req(`/v1/btc/orders/${id}`), env, CTX)).json();
+  assert.equal(paid.status, "paid");
+  assert.match(paid.code, /^FIN-/);
+
+  const redeemed = await redeemCall(env, { code: paid.code });
+  assert.equal(redeemed.status, 200);
+  const rb = await redeemed.json();
+  assert.equal(rb.added_credits, 60000, "redeeming the BTC-delivered code grants the starter pack credits");
+});
+
+test("BTC another open order's exact payment is not absorbed as our partial top-up", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const idB = "btc_" + "b".repeat(24);
+  const idA = "btc_" + "a".repeat(24);
+  const txs = [btcTx("t_for_a", 6000, now - 50), btcTx("t_part_b", 9000, now - 40)];
+  mockBtcChain(t, txs);
+  const db = memoryD1({
+    btcOrders: [
+      { order_id: idB, pack: "pro_19", expected_sats: 15000, btc_usd_rate: 90000, created_at: now - 200 },
+      { order_id: idA, pack: "starter_9", expected_sats: 6000, btc_usd_rate: 90000, created_at: now - 100 },
+    ],
+  });
+  const env = btcEnv(db);
+
+  const bStatus = await (await worker.fetch(req(`/v1/btc/orders/${idB}`), env, CTX)).json();
+  assert.equal(bStatus.status, "partial", "B should only see its own 9,000 sats partial payment");
+  assert.equal(bStatus.paid_sats, 9000);
+
+  const aStatus = await (await worker.fetch(req(`/v1/btc/orders/${idA}`), env, CTX)).json();
+  assert.equal(aStatus.status, "paid", "A's exact 6,000 sats payment must still fulfill A");
+});
+
+test("BTC fulfillment rolls back atomically on D1 failure without orphan codes, then retry succeeds", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = "btc_" + "c".repeat(24);
+  mockBtcChain(t, [btcTx("t_ok_atomic", 10000, now - 10)]);
+  const db = memoryD1({ btcOrders: [{ order_id: id, pack: "starter_9", expected_sats: 10000, btc_usd_rate: 90000, created_at: now - 100 }] });
+  const env = btcEnv(db);
+
+  db.hooks.failWhen = (sql) => sql.startsWith("UPDATE btc_orders SET status = 'paid'");
+  const failed = await worker.fetch(req(`/v1/btc/orders/${id}`), env, CTX).then((r) => r.json(), (e) => ({ error: String(e) }));
+  assert.notEqual(failed.status, "paid");
+  assert.equal(db.codes().size, 0, "no redeem code may be left behind when order update fails");
+  assert.equal(db.btcOrders().get(id).status, "pending");
+
+  db.hooks.failWhen = null;
+  const retry = await (await worker.fetch(req(`/v1/btc/orders/${id}`), env, CTX)).json();
+  assert.equal(retry.status, "paid");
+  assert.ok(retry.code.startsWith("FIN-"));
+});
+
+test("BTC concurrent status polls all return one code and mint one redeem row", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = "btc_" + "d".repeat(24);
+  mockBtcChain(t, [btcTx("t_conc_once", 12000, now - 10)]);
+  const db = memoryD1({ btcOrders: [{ order_id: id, pack: "pro_19", expected_sats: 12000, btc_usd_rate: 90000, created_at: now - 100 }] });
+  const env = btcEnv(db);
+
+  const results = await Promise.all(Array.from({ length: 8 }, () => worker.fetch(req(`/v1/btc/orders/${id}`), env, CTX).then((r) => r.json())));
+  const codes = new Set(results.map((b) => b.code));
+  assert.ok(results.every((b) => b.status === "paid"));
+  assert.equal(codes.size, 1, "every concurrent poll must receive the same code");
+  assert.equal(db.codes().size, 1);
+  assert.equal(db.btcClaims().size, 1);
 });
