@@ -36,5 +36,27 @@ CREATE TABLE IF NOT EXISTS rate_minute (
   req_count INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS btc_orders (
+  order_id TEXT PRIMARY KEY,
+  pack TEXT NOT NULL,
+  expected_sats INTEGER NOT NULL,
+  btc_usd_rate REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  txid TEXT,
+  paid_sats INTEGER DEFAULT 0,
+  code_plain TEXT,
+  ip_hash TEXT,
+  created_at INTEGER NOT NULL,
+  paid_at INTEGER
+);
+
+-- One row per txid that fulfilled an order: PRIMARY KEY prevents one payment buying two packs.
+CREATE TABLE IF NOT EXISTS btc_tx_claims (
+  txid TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_codes_prefix ON redeem_codes(code_prefix);
 CREATE INDEX IF NOT EXISTS idx_codes_used ON redeem_codes(used_by);
+CREATE INDEX IF NOT EXISTS idx_btc_orders_created ON btc_orders(created_at);

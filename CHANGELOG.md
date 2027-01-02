@@ -2,6 +2,14 @@
 
 All notable changes to the FinAPI open-source SDK and edge MCP server are documented here.
 
+## Unreleased (edge server fixes)
+
+- Redemption codes now claim and credit in a single D1 `batch()` using `changes() = 1` (no lost credits between two codes redeemed concurrently on the same key, and a failed write never burns a code).
+- Free daily quota (500/day) and per-IP self-service free-key limit (3/day) use atomic conditional upserts so concurrent requests cannot exceed the caps; an IP slot is returned if key creation fails.
+- Failed market-data requests no longer charge customers: paid credits or free daily quota are refunded when all upstream feeds fail (503 / MCP `isError`), and unknown or malformed MCP tool calls are rejected before billing.
+- BTC checkout requires exact satoshi fingerprints (removing a flat +100,000 sat overpay tolerance that dwarfed small packs), keeps other open orders' exact payments out of partial top-ups, and commits order payment, `btc_tx_claims` claims and code issuance in one atomic batch.
+- Added `btc_orders` and `btc_tx_claims` to `server/schema.sql` and expanded offline Worker tests from 17 to 28 cases.
+
 ## Edge server 0.5.4 (2026-12-24)
 
 - `X-API-Key` is now optional in the published MCP Registry manifest so clients can discover and try the 12 guest spot quotes/day trial without a key.
