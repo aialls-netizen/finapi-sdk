@@ -123,12 +123,16 @@ After installation, set `FINAPI_API_KEY` in your environment and run any of thes
 
 ```bash
 finapi quote EURUSD
+finapi quote EURUSD BTCUSDT 600519.SH
 finapi history BTCUSDT --interval 1d --limit 10
 finapi usage
 ```
 
 You can also run `python -m finapi_sdk.cli quote EURUSD`. The CLI writes JSON to
-standard output. Errors go to standard error and return a nonzero exit status.
+standard output: a single quote prints one JSON object (unchanged), while multiple
+symbols print a JSON array of successful quotes in argument order. Errors go to
+standard error and return a nonzero exit status (with partial failures, the failed
+symbols and reasons go to stderr and the successful quotes still go to stdout).
 For a trusted self-hosted endpoint, set `FINAPI_BASE_URL` or pass
 `--base-url https://api.example.com` to override it for one request. The client
 sends your API key to the selected endpoint.
