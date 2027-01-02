@@ -27,9 +27,10 @@ with FinAPIClient(api_key=key) as api:  # default base URL is reachable worldwid
     print(api.quote("600519.SH"))   # China A-share quote
     print(api.history("BTCUSDT", interval="1d", limit=30))
 
-# Bought a credits pack? Redeem with an existing key (or pass api_key=None to mint a brand-new key)
-res = api.redeem("FIN-XXXX-XXXX-XXXX")
-print("new balance:", res["credits_balance"])
+    # Bought a credits pack? Redeem inside the context manager while the connection is open.
+    # (Or call FinAPIClient().redeem(code) without a key: it mints a new key and returns it in "api_key".)
+    # res = api.redeem("FIN-XXXX-XXXX-XXXX")
+    # print("new balance:", res["credits_balance"])
 ```
 
 
@@ -122,8 +123,11 @@ sends your API key to the selected endpoint.
 Install the optional extra, then convert a history response directly into a
 DataFrame indexed by UTC timestamps:
 
+`finapi-client` is not yet on PyPI, so install the extra from GitHub (or run
+`python -m pip install -e ".[pandas]"` from a checkout):
+
 ```bash
-python -m pip install "finapi-client[pandas]"
+python -m pip install "finapi-client[pandas] @ git+https://github.com/aialls-netizen/finapi-sdk.git"
 ```
 
 ```python
