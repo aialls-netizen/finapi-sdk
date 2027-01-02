@@ -1,0 +1,86 @@
+name: Publish Python package to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to PyPI (unchecked = build and verify artifacts only)"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Verify release tag matches package version
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python - <<'PY'
+          import os, re
+          text = open("pyproject.toml", encoding="utf-8").read()
+          match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+          assert match, "version field not found in pyproject.toml"
+          version = match.group(1)
+          tag = os.environ["RELEASE_TAG"]
+          assert tag in (version, f"v{version}"), f"Release tag {tag!r} does not match pyproject.toml version {version!r}"
+          print(f"Tag {tag} matches version {version}")
+          PY
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+
+      - name: Smoke-test the built wheel in a clean venv
+        run: |
+          python -m venv /tmp/finapi-wheel-smoke
+          /tmp/finapi-wheel-smoke/bin/pip install --quiet dist/finapi_client-*.whl
+          /tmp/finapi-wheel-smoke/bin/finapi --help > /dev/null
+          /tmp/finapi-wheel-smoke/bin/finapi quote --help > /dev/null
+          /tmp/finapi-wheel-smoke/bin/python -c "import tomllib, finapi_sdk; v = tomllib.load(open('pyproject.toml', 'rb'))['project']['version']; assert finapi_sdk.__version__ == v, (finapi_sdk.__version__, v)"
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-dists
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI via Trusted Publishing
+    if: github.event_name == 'release' || inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/finapi-client/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-dists
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          print-hash: true
