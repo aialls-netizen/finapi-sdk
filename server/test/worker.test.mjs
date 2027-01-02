@@ -210,13 +210,16 @@ test("origin-proxy mode requires an API key and strips api_key query param on up
 
 function memoryD1({ keys = [], codes = [] } = {}) {
   const initial = {
-    apiKeys: new Map(keys.map((k) => [k.key_hash, { status: 1, credits_balance: 0, credits_expire_at: 0, note: "", ...k }])),
+    apiKeys: new Map(keys.map((k) => [k.key_hash, { key_hash: k.key_hash, status: 1, credits_balance: 0, credits_expire_at: 0, note: "", ...k }])),
     redeemCodes: new Map(codes.map((c) => [c.code_hash, { used_by: null, used_at: null, ...c }])),
+    dailyUsage: new Map(),
+    rateMinute: new Map(),
   };
   let state = structuredClone(initial);
   let lastChanges = 0;
   let queue = Promise.resolve();
-  const hooks = { beforeBatch: null, beforeKeyRead: null, failWhen: null };
+  const hooks = { beforeBatch: null, beforeKeyRead: null, beforeDailyRead: null, failWhen: null };
+  const dailyKey = (kh, day) => kh + "|" + day;
 
   function apply(st, sql, args) {
     if (sql.startsWith("SELECT * FROM redeem_codes WHERE code_hash = ?")) {
@@ -225,6 +228,58 @@ function memoryD1({ keys = [], codes = [] } = {}) {
     if (sql.startsWith("SELECT * FROM api_keys WHERE key_hash = ? AND status = 1")) {
       const r = st.apiKeys.get(args[0]);
       return { rows: r && r.status === 1 ? [{ ...r }] : [] };
+    }
+    if (sql.startsWith("SELECT req_count FROM daily_usage WHERE key_hash = ? AND day = ?")) {
+      const v = st.dailyUsage.get(dailyKey(args[0], args[1]));
+      return { rows: v === undefined ? [] : [{ req_count: v }] };
+    }
+    if (sql.startsWith("INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, ?) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = req_count + excluded.req_count WHERE req_count + excluded.req_count <= ?")) {
+      const k = dailyKey(args[0], args[1]);
+      const cur = st.dailyUsage.get(k) || 0;
+      if (cur + args[2] <= args[3]) {
+        st.dailyUsage.set(k, cur + args[2]);
+        lastChanges = 1;
+        return { rows: [], changes: 1 };
+      }
+      lastChanges = 0;
+      return { rows: [], changes: 0 };
+    }
+    // Legacy non-atomic free-quota writer (exercised when running against pre-fix code).
+    if (sql === "INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, ?) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = req_count + excluded.req_count") {
+      const k = dailyKey(args[0], args[1]);
+      st.dailyUsage.set(k, (st.dailyUsage.get(k) || 0) + args[2]);
+      lastChanges = 1;
+      return { rows: [], changes: 1 };
+    }
+    if (sql.startsWith("INSERT INTO daily_usage (key_hash, day, req_count) VALUES (?, ?, 0) ON CONFLICT(key_hash, day) DO UPDATE SET req_count = MAX(0, req_count - ?)")) {
+      const k = dailyKey(args[0], args[1]);
+      st.dailyUsage.set(k, Math.max(0, (st.dailyUsage.get(k) || 0) - args[2]));
+      lastChanges = 1;
+      return { rows: [], changes: 1 };
+    }
+    if (sql.startsWith("INSERT INTO rate_minute (bucket_key, req_count)")) {
+      st.rateMinute.set(args[0], (st.rateMinute.get(args[0]) || 0) + 1);
+      lastChanges = 1;
+      return { rows: [], changes: 1 };
+    }
+    if (sql.startsWith("SELECT req_count FROM rate_minute WHERE bucket_key = ?")) {
+      return { rows: [{ req_count: st.rateMinute.get(args[0]) || 0 }] };
+    }
+    if (sql.startsWith("UPDATE api_keys SET credits_balance = credits_balance - ?")) {
+      const row = st.apiKeys.get(args[1]);
+      if (row && row.credits_balance >= args[2] && row.credits_expire_at > args[3]) {
+        row.credits_balance -= args[0];
+        lastChanges = 1;
+        return { rows: [], changes: 1 };
+      }
+      lastChanges = 0;
+      return { rows: [], changes: 0 };
+    }
+    if (sql === "UPDATE api_keys SET credits_balance = credits_balance + ? WHERE key_hash = ?") {
+      const row = st.apiKeys.get(args[1]);
+      if (row) { row.credits_balance += args[0]; lastChanges = 1; return { rows: [], changes: 1 }; }
+      lastChanges = 0;
+      return { rows: [], changes: 0 };
     }
     if (sql.startsWith("UPDATE redeem_codes SET used_by = ?, used_at = ? WHERE code_hash = ? AND used_by IS NULL")) {
       const row = st.redeemCodes.get(args[2]);
@@ -286,6 +341,8 @@ function memoryD1({ keys = [], codes = [] } = {}) {
   const db = {
     keys: () => state.apiKeys,
     codes: () => state.redeemCodes,
+    dailyUsed: (kh) => state.dailyUsage.get(dailyKey(kh, new Date().toISOString().slice(0, 10))) || 0,
+    seedDaily: (kh, count) => { state.dailyUsage.set(dailyKey(kh, new Date().toISOString().slice(0, 10)), count); },
     hooks,
     prepare(sql) {
       return {
@@ -296,6 +353,7 @@ function memoryD1({ keys = [], codes = [] } = {}) {
             async run() { return { meta: { changes: runOne({ sql, args }, state).changes || 0 } }; },
             async first() {
               if (hooks.beforeKeyRead && sql.startsWith("SELECT * FROM api_keys")) await hooks.beforeKeyRead();
+              if (hooks.beforeDailyRead && sql.startsWith("SELECT req_count FROM daily_usage")) await hooks.beforeDailyRead();
               return runOne({ sql, args }, state).rows[0] || null;
             },
             async all() { return { results: runOne({ sql, args }, state).rows }; },
@@ -475,4 +533,162 @@ test("redeem rejects invalid code and inactive/unknown supplied key", async () =
   assert.equal((await redeemCall(env, { code: "NOPE-1234" })).status, 400);
   assert.equal((await redeemCall(env, { code: "FIN-VALID" }, "fin_missing_key")).status, 400);
   assert.equal(db.codes().get(h).used_by, null);
+});
+
+// ---------- Free-quota atomicity and failed-fetch refund tests ----------
+
+function installFakeCache(t) {
+  const store = new Map();
+  const prev = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      async match(key) { return store.get(key.url || String(key)); },
+      async put(key, resp) { store.set(key.url || String(key), resp); },
+    },
+  };
+  t.after(() => { if (prev === undefined) delete globalThis.caches; else globalThis.caches = prev; });
+}
+
+function barrierHook(expectedReaders, timeoutMs = 40) {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let count = 0;
+  return async () => {
+    if (++count >= expectedReaders) release();
+    else await Promise.race([gate, new Promise((r) => setTimeout(r, timeoutMs))]);
+  };
+}
+
+test("free daily quota is enforced atomically under concurrent requests", async (t) => {
+  installFakeCache(t);
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ date: "2027-01-02", rates: { USD: 1.08 } }), { status: 200 })
+  );
+  const plain = "fin_free_quota_race";
+  const kh = await sha256HexTest(plain);
+  const db = memoryD1({ keys: [{ key_hash: kh, key_prefix: "fin_free", credits_balance: 0, credits_expire_at: 0 }] });
+  db.seedDaily(kh, 498); // 2 remaining out of 500
+  db.hooks.beforeDailyRead = barrierHook(5);
+
+  const results = await Promise.all(Array.from({ length: 5 }, () =>
+    worker.fetch(req("/api/quote?symbol=EURUSD", { headers: { "X-API-Key": plain } }), { DB: db, EDGE_NATIVE: "true" }, CTX)
+  ));
+  const statuses = results.map((r) => r.status).sort();
+  assert.equal(statuses.filter((s) => s === 200).length, 2, "only 2 of the 5 concurrent requests may pass");
+  assert.equal(statuses.filter((s) => s === 402).length, 3, "the other 3 must get 402 insufficient_credits");
+  assert.equal(db.dailyUsed(kh), 500, "free daily usage must never exceed 500");
+});
+
+test("self-serve free key IP limit is atomic under concurrent issuance", async (t) => {
+  const db = memoryD1();
+  db.hooks.beforeDailyRead = barrierHook(5);
+
+  const results = await Promise.all(Array.from({ length: 5 }, () =>
+    worker.fetch(req("/v1/keys/free", { method: "POST", headers: { "CF-Connecting-IP": "203.0.113.10" } }), { DB: db, EDGE_NATIVE: "true" }, CTX)
+  ));
+  const statuses = results.map((r) => r.status).sort();
+  assert.equal(statuses.filter((s) => s === 201).length, 3, "at most 3 keys per IP per day");
+  assert.equal(statuses.filter((s) => s === 429).length, 2);
+  assert.equal(db.keys().size, 3);
+});
+
+test("self-serve free key quota is refunded when key insertion fails", async () => {
+  const db = memoryD1();
+  db.hooks.failWhen = (sql) => sql.startsWith("INSERT INTO api_keys");
+  const r = await worker.fetch(
+    req("/v1/keys/free", { method: "POST", headers: { "CF-Connecting-IP": "198.51.100.4" } }),
+    { DB: db, EDGE_NATIVE: "true" },
+    CTX
+  );
+  assert.equal(r.status, 500);
+  db.hooks.failWhen = null;
+  // All 3 IP slots must still be available after the failed insert.
+  const ipKey = "ipfree:" + (await sha256HexTest("198.51.100.4")).slice(0, 32);
+  assert.equal(db.dailyUsed(ipKey), 0);
+});
+
+test("REST quote refunds paid credits and free daily quota when all upstream feeds fail", async (t) => {
+  installFakeCache(t);
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("upstream offline"); });
+  const now = Math.floor(Date.now() / 1000);
+  const paidPlain = "fin_paid_refund";
+  const freePlain = "fin_free_refund";
+  const paidKh = await sha256HexTest(paidPlain);
+  const freeKh = await sha256HexTest(freePlain);
+  const db = memoryD1({
+    keys: [
+      { key_hash: paidKh, key_prefix: "fin_paid", credits_balance: 100, credits_expire_at: now + 86400 },
+      { key_hash: freeKh, key_prefix: "fin_free", credits_balance: 0, credits_expire_at: 0 },
+    ],
+  });
+  db.seedDaily(freeKh, 7);
+
+  const rPaid = await worker.fetch(req("/api/quote?symbol=EURUSD", { headers: { "X-API-Key": paidPlain } }), { DB: db, EDGE_NATIVE: "true" }, CTX);
+  assert.equal(rPaid.status, 503);
+  assert.equal(db.keys().get(paidKh).credits_balance, 100, "paid credits must be refunded on 503");
+
+  const rFree = await worker.fetch(req("/api/quote?symbol=EURUSD", { headers: { "X-API-Key": freePlain } }), { DB: db, EDGE_NATIVE: "true" }, CTX);
+  assert.equal(rFree.status, 503);
+  assert.equal(db.dailyUsed(freeKh), 7, "free daily quota must be refunded on 503");
+});
+
+test("REST quote still charges on a successful upstream fetch", async (t) => {
+  installFakeCache(t);
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ date: "2027-01-02", rates: { USD: 1.08 } }), { status: 200 })
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const plain = "fin_success_charge";
+  const kh = await sha256HexTest(plain);
+  const db = memoryD1({
+    keys: [{ key_hash: kh, key_prefix: "fin_ok", credits_balance: 10, credits_expire_at: now + 86400 }],
+  });
+  const r = await worker.fetch(req("/api/quote?symbol=EURUSD", { headers: { "X-API-Key": plain } }), { DB: db, EDGE_NATIVE: "true" }, CTX);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).price, 1.08);
+  assert.equal(db.keys().get(kh).credits_balance, 9);
+});
+
+test("MCP tools/call rejects unknown tools and missing symbols without charging", async (t) => {
+  installFakeCache(t);
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ date: "2027-01-02", rates: { USD: 1.08 } }), { status: 200 })
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const plain = "fin_mcp_validate";
+  const kh = await sha256HexTest(plain);
+  const db = memoryD1({
+    keys: [{ key_hash: kh, key_prefix: "fin_mcp", credits_balance: 50, credits_expire_at: now + 86400 }],
+  });
+  const env = { DB: db, EDGE_NATIVE: "true" };
+  const calls = [
+    { name: "get_quote_typo", arguments: { symbol: "EURUSD" } },
+    { name: "get_history", arguments: {} },
+    { name: "get_quote", arguments: { symbol: "   " } },
+  ];
+  for (let i = 0; i < calls.length; i++) {
+    const r = await worker.fetch(jsonPost("/mcp", {
+      jsonrpc: "2.0", id: 100 + i, method: "tools/call", params: calls[i],
+    }, { "X-API-Key": plain }), env, CTX);
+    const body = await r.json();
+    assert.equal(body.result.isError, true);
+  }
+  assert.equal(db.keys().get(kh).credits_balance, 50, "invalid tool calls must not spend credits");
+});
+
+test("MCP tools/call get_history refunds 3 credits when upstream fetch fails", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("upstream offline"); });
+  const now = Math.floor(Date.now() / 1000);
+  const plain = "fin_mcp_refund";
+  const kh = await sha256HexTest(plain);
+  const db = memoryD1({
+    keys: [{ key_hash: kh, key_prefix: "fin_mcp", credits_balance: 50, credits_expire_at: now + 86400 }],
+  });
+  const r = await worker.fetch(jsonPost("/mcp", {
+    jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "get_history", arguments: { symbol: "BTCUSDT" } },
+  }, { "X-API-Key": plain }), { DB: db, EDGE_NATIVE: "true" }, CTX);
+  const body = await r.json();
+  assert.equal(body.result.isError, true);
+  assert.match(body.result.content[0].text, /no credits charged/);
+  assert.equal(db.keys().get(kh).credits_balance, 50);
 });
