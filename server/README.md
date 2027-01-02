@@ -10,7 +10,7 @@ This is the exact Cloudflare Worker code running FinAPI's production REST API an
   - `get_quote(symbol)` — spot quote for FX (`EURUSD`), crypto (`BTCUSDT`), or China A-share (`600519.SH`).
   - `get_history(symbol, interval, limit)` — historical OHLCV bars.
 - **REST API**: `GET /api/quote`, `GET /api/history`, `POST /v1/keys/free`, `POST /v1/billing/redeem`, `GET /v1/billing/me`.
-- **Built-in monetization**: free tier (500 req/day, 5 rpm) + prepaid credits packs ($9/$19/$49, 60 rpm, 180-day expiry) with SHA-256 hashed keys and codes in D1. One-click free key provisioning and code redemption (with optional auto-creation of a new key when redeeming without an existing key).
+- **Built-in monetization**: free tier (500 req/day, 5 rpm) + prepaid credits packs ($9/$19/$49, 60 rpm, 180-day expiry) with SHA-256 hashed keys and codes in D1. One-click free key provisioning and atomic code redemption (code claim + relative credit increment run in a single D1 `batch()` so concurrent codes never overwrite each other and a failed write never burns a code; auto-creates a new key when redeeming without an existing key).
 - **Payment order ledger**: buyers can report a PayPal Transaction ID via `POST /v1/orders/submit` (deduplicated by `txid` in KV). Admin endpoints live only under `/internal/*` behind a Bearer token (`safeEqual` comparison); `/v1/admin/*` is hard-blocked with 404.
 
 ## Upstream data sources (no API keys required for feeds)
@@ -40,7 +40,7 @@ This is the exact Cloudflare Worker code running FinAPI's production REST API an
 
 ## Offline unit tests
 
-Run `npm test` inside `server/` (Node.js 20+). The tests exercise the Worker `fetch` handler directly with in-memory mocks for routing, admin hard-blocks, MCP guest rules, order validation/deduplication, and origin-proxy header forwarding — no Cloudflare account or network access required.
+Run `npm test` inside `server/` (Node.js 20+). The tests exercise the Worker `fetch` handler directly with in-memory mocks for routing, admin hard-blocks, MCP guest rules, order validation/deduplication, origin-proxy header forwarding, and redeem-code atomicity/rollback under concurrency and injected D1 failures — no Cloudflare account or network access required.
 
 ## Security notes
 - API keys and redeem codes are stored as SHA-256 hashes; plaintext keys are shown once at creation.

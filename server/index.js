@@ -334,39 +334,49 @@ async function handleEdgeRedeem(request, env) {
   const db = env.DB;
   const now = nowSec();
   const suppliedKey = request.headers.get("X-API-Key") || body.api_key || "";
-  let keyHash, plainKeyToReturn = null, keyCreated = false, currentRow = null;
+  let keyHash, plainKeyToReturn = null, keyCreated = false;
 
   if (suppliedKey) {
     keyHash = await sha256Hex(String(suppliedKey).trim());
-    currentRow = await db.prepare("SELECT * FROM api_keys WHERE key_hash = ? AND status = 1").bind(keyHash).first();
+    const currentRow = await db.prepare("SELECT * FROM api_keys WHERE key_hash = ? AND status = 1").bind(keyHash).first();
     if (!currentRow) return jsonResponse({ error: "invalid_api_key", message: "The supplied API key does not exist or is inactive. Leave API key blank to generate a new one." }, 400);
+  } else {
+    plainKeyToReturn = "fin_" + randomHex(24);
+    keyHash = await sha256Hex(plainKeyToReturn);
+    keyCreated = true;
   }
 
-  // Atomically claim the code first (race-safe)
-  const claim = await db.prepare("UPDATE redeem_codes SET used_by = ?, used_at = ? WHERE code_hash = ? AND used_by IS NULL")
-    .bind(keyHash || "pending_" + randomHex(8), now, codeHash).run();
-  if (!claim.meta || claim.meta.changes !== 1) {
+  const credits = Number(codeRow.credits);
+  const days = Number(codeRow.days);
+  // Claim and credit in a single D1 batch so a failed write never burns the code.
+  // changes() ties the credit write to this claim, and SQL increments avoid lost updates.
+  const creditStmt = suppliedKey
+    ? db.prepare("UPDATE api_keys SET credits_balance = credits_balance + ?, credits_expire_at = MAX(?, credits_expire_at) + ? WHERE key_hash = ? AND changes() = 1 RETURNING credits_balance, credits_expire_at")
+      .bind(credits, now, days * 86400, keyHash)
+    : db.prepare("INSERT INTO api_keys (key_hash, key_prefix, status, credits_balance, credits_expire_at, created_at, note) SELECT ?, ?, 1, ?, ?, ?, 'created by redeem code' WHERE changes() = 1 RETURNING credits_balance, credits_expire_at")
+      .bind(keyHash, plainKeyToReturn.slice(0, 11), credits, now + days * 86400, now);
+
+  let claimRes, creditRes;
+  try {
+    [claimRes, creditRes] = await db.batch([
+      db.prepare("UPDATE redeem_codes SET used_by = ?, used_at = ? WHERE code_hash = ? AND used_by IS NULL")
+        .bind(keyHash, now, codeHash),
+      creditStmt,
+    ]);
+  } catch {
+    return jsonResponse({ error: "redeem_failed", message: "Redemption could not be completed and your code was not used. Please try again." }, 500, { "Cache-Control": "no-store" });
+  }
+
+  const applied = creditRes && creditRes.results && creditRes.results[0];
+  if (!claimRes?.meta || claimRes.meta.changes !== 1 || !applied) {
     return jsonResponse({ error: "code_already_redeemed", message: "This code was just redeemed." }, 400);
   }
-
-  if (!suppliedKey) {
-    const created = await insertApiKey(db, { note: "created by redeem code" });
-    keyHash = created.keyHash;
-    plainKeyToReturn = created.api_key;
-    keyCreated = true;
-    // Bind claimed code's used_by to the real new key hash
-    await db.prepare("UPDATE redeem_codes SET used_by = ? WHERE code_hash = ?").bind(keyHash, codeHash).run();
-  }
-
-  const days = Number(codeRow.days);
-  const newBalance = (currentRow ? Number(currentRow.credits_balance) : 0) + Number(codeRow.credits);
-  const baseExp = Math.max(now, currentRow ? Number(currentRow.credits_expire_at) : 0);
-  const newExp = baseExp + days * 86400;
-  await db.prepare("UPDATE api_keys SET credits_balance = ?, credits_expire_at = ? WHERE key_hash = ?").bind(newBalance, newExp, keyHash).run();
+  const newBalance = Number(applied.credits_balance);
+  const newExp = Number(applied.credits_expire_at);
 
   return jsonResponse({
     ok: true,
-    added_credits: Number(codeRow.credits),
+    added_credits: credits,
     added_days: days,
     credits_balance: newBalance,
     credits_expire_at: newExp,
