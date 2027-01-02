@@ -221,6 +221,19 @@ console.log(await api.usage());
 // To apply a code once, use await api.redeem(code).
 ```
 
+Retries are disabled by default. To enable automatic retries for HTTP 429,
+502, 503 and 504 responses, set `maxRetries`:
+
+```js
+const api = new FinAPIClient({
+  apiKey: process.env.FINAPI_API_KEY, maxRetries: 3,
+});
+```
+
+The SDK respects `Retry-After` values expressed in whole seconds.
+Otherwise, it uses exponential backoff starting at `retryBaseDelayMs`
+(default 500 ms), capped at 5 seconds.
+
 Keep keys and redemption codes on the server. Browser bundles and network
 requests are visible to users. For browser access, use a trusted backend
 or keyless requests to an endpoint that permits your origin via CORS.
