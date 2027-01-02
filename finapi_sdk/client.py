@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import httpx
 
@@ -90,6 +90,23 @@ class FinAPIClient:
         if market:
             params["market"] = market
         return self._request("GET", "/api/quote", params=params)
+
+    def quotes(self, symbols: Iterable[str], *, raise_on_error: bool = False) -> dict[str, Any]:
+        """Fetch spot quotes sequentially, keyed by unique symbol in first-seen order.
+
+        Makes one API request per unique symbol, and each counts against your quota and
+        rate limits. With raise_on_error=False, failed symbols map to the caught
+        FinAPIError or httpx.RequestError instance; otherwise the first error is raised.
+        """
+        results: dict[str, Any] = {}
+        for symbol in dict.fromkeys(symbols):
+            try:
+                results[symbol] = self.quote(symbol)
+            except (FinAPIError, httpx.RequestError) as exc:
+                if raise_on_error:
+                    raise
+                results[symbol] = exc
+        return results
 
     def history(self, symbol: str, interval: str = "1d", limit: int = 100) -> dict[str, Any]:
         return self._request("GET", "/api/history", params={"symbol": symbol, "interval": interval, "limit": limit})

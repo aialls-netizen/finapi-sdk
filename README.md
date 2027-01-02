@@ -50,6 +50,21 @@ set `FINAPI_BASE_URL` to its URL. The script sends your key there.
 A failed quote is reported on standard error and the script exits with
 a nonzero status if the watchlist is incomplete.
 
+In Python, `api.quotes(symbols)` fetches several symbols into a dict keyed by symbol
+(deduplicated, in first-seen order). It makes **one API request per unique symbol**, so
+every unique symbol counts against your quota and rate limits. Sync calls run sequentially;
+async calls accept `concurrency` (default 3). Failed symbols map to their exception instance
+unless you pass `raise_on_error=True`:
+
+```python
+with FinAPIClient(api_key=key) as api:
+    quotes = api.quotes(["EURUSD", "BTCUSDT", "EURUSD"])  # 2 requests
+    for symbol, value in quotes.items():
+        print(symbol, value if isinstance(value, Exception) else value["price"])
+```
+
+Async counterpart: `await api.quotes(["EURUSD", "BTCUSDT"], concurrency=3)`.
+
 ## Quickstart (30 seconds)
 
 ```bash
